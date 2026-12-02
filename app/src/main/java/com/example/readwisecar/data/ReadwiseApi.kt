@@ -14,6 +14,7 @@ interface ReadwiseApi {
     @GET("api/v3/list/")
     suspend fun listDocuments(
         @Header("Authorization") auth: String,
+        @Query("location") location: String? = null,
         @Query("pageCursor") pageCursor: String? = null,
         @Query("id") id: String? = null,
         @Query("withHtmlContent") withHtmlContent: Boolean = false

@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "articles")
@@ -25,6 +27,7 @@ data class ArticleEntity(
     val htmlContent: String?,
     val updatedAt: String,
     val lastPlayedChunk: Int = 0,
+    val lastPlayedPositionMs: Long = 0L,
     val totalChunks: Int = 0
 )
 
@@ -36,13 +39,20 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ArticleEntity?
 
-    @Query("SELECT * FROM articles WHERE htmlContent IS NULL ORDER BY updatedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM articles WHERE location != 'archive' ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getMostRecentArticle(): ArticleEntity?
+
+    @Query(
+        "SELECT * FROM articles WHERE htmlContent IS NULL AND location != 'archive' " +
+            "ORDER BY CASE location WHEN 'shortlist' THEN 0 WHEN 'later' THEN 1 WHEN 'new' THEN 2 ELSE 3 END, " +
+            "updatedAt DESC LIMIT :limit"
+    )
     suspend fun getMissingHtml(limit: Int): List<ArticleEntity>
 
-    @Query("SELECT COUNT(*) FROM articles")
+    @Query("SELECT COUNT(*) FROM articles WHERE location != 'archive'")
     fun observeTotalCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM articles WHERE htmlContent IS NOT NULL")
+    @Query("SELECT COUNT(*) FROM articles WHERE htmlContent IS NOT NULL AND location != 'archive'")
     fun observeCachedHtmlCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -51,25 +61,47 @@ interface ArticleDao {
     @Query("UPDATE articles SET htmlContent = :html WHERE id = :id")
     suspend fun updateHtml(id: String, html: String)
 
-    @Query("UPDATE articles SET lastPlayedChunk = :chunk, totalChunks = :total, readingProgress = :progress WHERE id = :id")
-    suspend fun updateLocalProgress(id: String, chunk: Int, total: Int, progress: Float)
+    @Query("UPDATE articles SET lastPlayedChunk = :chunk, lastPlayedPositionMs = :positionMs, totalChunks = :total, readingProgress = :progress WHERE id = :id")
+    suspend fun updateLocalProgress(
+        id: String,
+        chunk: Int,
+        positionMs: Long,
+        total: Int,
+        progress: Float
+    )
 
     @Query("UPDATE articles SET location = :location WHERE id = :id")
     suspend fun updateLocation(id: String, location: String)
+
+    @Query("DELETE FROM articles WHERE location = :location AND id NOT IN (:activeIds)")
+    suspend fun deleteRemovedInLocation(location: String, activeIds: List<String>)
+
+    @Query("DELETE FROM articles WHERE location = :location")
+    suspend fun deleteAllInLocation(location: String)
 
     @Query("DELETE FROM articles WHERE location = 'archive'")
     suspend fun deleteArchived()
 }
 
-@Database(entities = [ArticleEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ArticleEntity::class], version = 2, exportSchema = false)
 abstract class ArticleDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE articles ADD COLUMN lastPlayedPositionMs INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun create(context: Context): ArticleDatabase = Room.databaseBuilder(
             context.applicationContext,
             ArticleDatabase::class.java,
             "readwise_car.db"
-        ).build()
+        )
+            .addMigrations(MIGRATION_1_2)
+            .build()
     }
 }
