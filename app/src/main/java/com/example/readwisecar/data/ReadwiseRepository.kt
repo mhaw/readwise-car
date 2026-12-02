@@ -27,96 +27,61 @@ class ReadwiseRepository(
         return if (idx in 0 until list.lastIndex) list[idx + 1] else null
     }
 
-    suspend fun getLastPlayedOrFirstArticle(preferredId: String): ArticleEntity? {
-        if (preferredId.isNotBlank()) {
-            dao.getById(preferredId)?.let { existing ->
-                if (existing.location != "archive") return existing
-            }
-        }
-        return dao.getMostRecentArticle()
-    }
-
     suspend fun syncFromReadwise(onStatus: (String) -> Unit = {}): Result<Int> = runCatching {
         val auth = authHeader() ?: error("Please save your Readwise token first.")
-        val folders = listOf(
-            "shortlist" to "Shortlist",
-            "later" to "Later",
-            "new" to "Inbox",
-            "feed" to "Feed"
-        )
+        onStatus("Fetching article list...")
 
-        var totalSynced = 0
-        for ((loc, label) in folders) {
-            onStatus("Syncing $label...")
-            val folderItems = mutableListOf<ArticleEntity>()
-            var cursor: String? = null
-            var pages = 0
-            var completedFolder = true
+        val fetched = mutableListOf<ArticleEntity>()
+        var cursor: String? = null
+        var pages = 0
 
-            do {
-                val resp = api.listDocuments(auth = auth, location = loc, pageCursor = cursor)
-                if (resp.code() == 429) {
-                    val waitSec = resp.headers()["Retry-After"]?.toLongOrNull() ?: 10L
-                    onStatus("Rate limited, waiting ${waitSec}s...")
-                    delay(waitSec * 1000)
-                    continue
-                }
-                if (!resp.isSuccessful) error("API error ${resp.code()} on $label")
-
-                val body = resp.body() ?: break
-                for (dto in body.results) {
-                    if (dto.parent_id != null) continue
-                    if (dto.category !in allowedCategories) continue
-
-                    val existing = dao.getById(dto.id)
-                    folderItems += ArticleEntity(
-                        id = dto.id,
-                        title = dto.title?.ifBlank { "Untitled" } ?: "Untitled",
-                        author = dto.author?.ifBlank { "Readwise" } ?: "Readwise",
-                        category = dto.category ?: "article",
-                        location = dto.location ?: loc,
-                        wordCount = dto.word_count ?: 0,
-                        readingProgress = dto.reading_progress ?: existing?.readingProgress ?: 0f,
-                        imageUrl = dto.image_url,
-                        htmlContent = existing?.htmlContent,
-                        updatedAt = dto.updated_at ?: "",
-                        lastPlayedChunk = existing?.lastPlayedChunk ?: 0,
-                        lastPlayedPositionMs = existing?.lastPlayedPositionMs ?: 0L,
-                        totalChunks = existing?.totalChunks ?: 0
-                    )
-                }
-                cursor = body.nextPageCursor
-                pages++
-                if (cursor != null && pages >= 2) {
-                    completedFolder = false
-                }
-            } while (cursor != null && pages < 2)
-
-            if (folderItems.isNotEmpty()) {
-                dao.upsertAll(folderItems)
+        do {
+            val resp = api.listDocuments(auth = auth, pageCursor = cursor)
+            if (resp.code() == 429) {
+                val waitSec = resp.headers()["Retry-After"]?.toLongOrNull() ?: 10L
+                onStatus("Rate limited, waiting ${waitSec}s...")
+                delay(waitSec * 1000)
+                continue
             }
-            // Reconcile remotely archived/moved items whenever the folder finished cleanly
-            if (completedFolder) {
-                val activeIds = folderItems.map { it.id }
-                if (activeIds.isEmpty()) {
-                    dao.deleteAllInLocation(loc)
-                } else {
-                    dao.deleteRemovedInLocation(loc, activeIds)
-                }
-            }
-            totalSynced += folderItems.size
-        }
+            if (!resp.isSuccessful) error("API error ${resp.code()}")
 
+            val body = resp.body() ?: break
+            for (dto in body.results) {
+                if (dto.parent_id != null) continue
+                if (dto.category !in allowedCategories) continue
+                if (dto.location !in allowedLocations) continue
+
+                val existing = dao.getById(dto.id)
+                fetched += ArticleEntity(
+                    id = dto.id,
+                    title = dto.title?.ifBlank { "Untitled" } ?: "Untitled",
+                    author = dto.author?.ifBlank { "Readwise" } ?: "Readwise",
+                    category = dto.category ?: "article",
+                    location = dto.location ?: "later",
+                    wordCount = dto.word_count ?: 0,
+                    readingProgress = dto.reading_progress ?: existing?.readingProgress ?: 0f,
+                    imageUrl = dto.image_url,
+                    htmlContent = existing?.htmlContent,
+                    updatedAt = dto.updated_at ?: "",
+                    lastPlayedChunk = existing?.lastPlayedChunk ?: 0,
+                    totalChunks = existing?.totalChunks ?: 0
+                )
+            }
+            cursor = body.nextPageCursor
+            pages++
+        } while (cursor != null && pages < 3)
+
+        dao.upsertAll(fetched)
         dao.deleteArchived()
 
-        // Pre-cache full HTML prioritizing Shortlist -> Later -> Inbox -> Feed
+        // Pre-cache full HTML for offline driving while staying under Readwise's 20 req/min limit
         val toCache = dao.getMissingHtml(limit = 12)
         toCache.forEachIndexed { i, item ->
             onStatus("Caching offline text (${i + 1}/${toCache.size})...")
             val r = api.listDocuments(auth = auth, id = item.id, withHtmlContent = true)
             if (r.code() == 429) {
                 onStatus("Cached $i articles (rate limit reached; remaining load on demand).")
-                return@runCatching totalSynced
+                return@runCatching fetched.size
             }
             val html = r.body()?.results?.firstOrNull()?.html_content
             if (!html.isNullOrBlank()) {
@@ -125,8 +90,8 @@ class ReadwiseRepository(
             delay(3200)
         }
 
-        onStatus("Sync complete: $totalSynced articles ready.")
-        totalSynced
+        onStatus("Sync complete: ${fetched.size} articles ready.")
+        fetched.size
     }
 
     suspend fun getArticleWithHtml(docId: String): ArticleEntity? {
@@ -142,17 +107,10 @@ class ReadwiseRepository(
         } else local
     }
 
-    suspend fun saveProgress(
-        docId: String,
-        chunkIndex: Int,
-        positionMs: Long,
-        totalChunks: Int,
-        syncRemote: Boolean = true
-    ) {
+    suspend fun saveProgress(docId: String, chunkIndex: Int, totalChunks: Int) {
         if (totalChunks <= 0) return
         val fraction = ((chunkIndex + 1).toFloat() / totalChunks).coerceIn(0f, 1f)
-        dao.updateLocalProgress(docId, chunkIndex, positionMs.coerceAtLeast(0L), totalChunks, fraction)
-        if (!syncRemote) return
+        dao.updateLocalProgress(docId, chunkIndex, totalChunks, fraction)
         val auth = authHeader() ?: return
         runCatching {
             api.updateDocument(auth, docId, mapOf("reading_progress" to fraction))
