@@ -15,3 +15,7 @@ app/libs/*.aar
 app/libs/*.tmp
 *.jks
 *.keystore
+
+# Emulator scratch files written by managed-device test runs
+/android/
+hostapd_*.conf
