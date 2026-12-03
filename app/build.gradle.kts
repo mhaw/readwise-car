@@ -136,6 +136,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // x86_64 so the managed-device tests can run on CI's x86 emulator; release stays ARM-only
+            ndk { abiFilters += "x86_64" }
+        }
         release {
             isMinifyEnabled = false
             val releaseSigning = signingConfigs.getByName("release")
