@@ -9,13 +9,22 @@ object ArticleParser {
     private val blockSelector = "h1, h2, h3, h4, p, li, blockquote"
     private val headingTags = setOf("h1", "h2", "h3", "h4")
 
-    // Fast-start intro chunk (~450 chars -> starts playing in <0.4s),
-    // then ~2,200-char chapters (~1.5-2 min each, safely under Android TTS's 4,000-char limit)
-    private const val FIRST_CHUNK_MAX_CHARS = 450
-    private const val CHAPTER_MAX_CHARS = 2200
-    private const val HEADING_SPLIT_MIN_CHARS = 400
+    // Progressive ramp-up for instant playback start & zero CPU underruns on Kokoro-82M:
+    // Chunk 0 (<=240 chars): synthesizes in ~1s, plays ~10-12s
+    // Chunk 1 (<=550 chars): synthesizes in ~3-4s while chunk 0 plays
+    // Chunks 2+ (<=1,100 chars): ~50s sections (~10 sections per 9-min article), ~7s synth time
+    private const val FIRST_CHUNK_MAX_CHARS = 240
+    private const val SECOND_CHUNK_MAX_CHARS = 550
+    private const val CHAPTER_MAX_CHARS = 1100
+    private const val HEADING_SPLIT_MIN_CHARS = 360
     // Keep individual sentences comfortably below Kokoro-82M's 510-phoneme ceiling
     private const val MAX_SENTENCE_CHARS = 360
+
+    private fun limitForChunk(chunkCountSoFar: Int): Int = when (chunkCountSoFar) {
+        0 -> FIRST_CHUNK_MAX_CHARS
+        1 -> SECOND_CHUNK_MAX_CHARS
+        else -> CHAPTER_MAX_CHARS
+    }
 
     private fun splitOversizedSentence(sentence: String): List<String> {
         val clean = sentence.trim()
@@ -89,7 +98,7 @@ object ArticleParser {
 
         fun appendSentence(sentence: String) {
             for (part in splitOversizedSentence(sentence)) {
-                val limit = if (chunks.isEmpty()) FIRST_CHUNK_MAX_CHARS else CHAPTER_MAX_CHARS
+                val limit = limitForChunk(chunks.size)
                 if (current.isNotEmpty() && current.length + part.length + 1 > limit) {
                     flushCurrent()
                 }
@@ -101,12 +110,12 @@ object ArticleParser {
         fun appendWithLimit(segment: String) {
             val sentences = segment.split(Regex("(?<=[.!?])\\s+"))
             val hasOversized = sentences.any { it.length > MAX_SENTENCE_CHARS }
-            val limit = if (chunks.isEmpty()) FIRST_CHUNK_MAX_CHARS else CHAPTER_MAX_CHARS
+            val limit = limitForChunk(chunks.size)
             if (!hasOversized) {
                 if (current.isNotEmpty() && current.length + segment.length + 2 > limit) {
                     flushCurrent()
                 }
-                val activeLimit = if (chunks.isEmpty()) FIRST_CHUNK_MAX_CHARS else CHAPTER_MAX_CHARS
+                val activeLimit = limitForChunk(chunks.size)
                 if (segment.length <= activeLimit) {
                     if (current.isNotEmpty()) current.append("\n\n")
                     current.append(segment)

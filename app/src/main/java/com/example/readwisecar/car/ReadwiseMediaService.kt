@@ -29,6 +29,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
@@ -67,6 +69,25 @@ class ReadwiseMediaService : MediaLibraryService() {
         val voiceConfig: VoiceConfig
     )
 
+    private sealed class PreparedPlayback {
+        data class ArticleReady(
+            val doc: ArticleEntity,
+            val chunks: List<String>,
+            val startChunk: Int,
+            val resumePosMs: Long,
+            val firstWav: File,
+            val firstItem: MediaItem,
+            val dir: File,
+            val voiceConfig: VoiceConfig,
+            val speedIdx: Int
+        ) : PreparedPlayback()
+
+        data class NoticeReady(
+            val noticeItem: MediaItem,
+            val noticeWav: File
+        ) : PreparedPlayback()
+    }
+
     private val app by lazy { application as ReadwiseCarApp }
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var carPlayer: ForwardingPlayer
@@ -74,12 +95,13 @@ class ReadwiseMediaService : MediaLibraryService() {
     private lateinit var tts: TtsSynthesizer
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playbackSeq = AtomicLong(0L)
+    private var pendingSetItemsFuture: SettableFuture<MediaSession.MediaItemsWithStartPosition>? = null
     private var synthJob: Job? = null
     private var lookaheadJob: Job? = null
     private var progressJob: Job? = null
     private var positionTickerJob: Job? = null
 
-    private var activePlaybackId: Long = 0L
     private var activeArticle: ArticleEntity? = null
     private var activeChunks: List<String> = emptyList()
     private var activeChunkCount: Int = 0
@@ -88,6 +110,7 @@ class ReadwiseMediaService : MediaLibraryService() {
     private var activeCacheDir: File? = null
     private var activeVoiceConfig: VoiceConfig = VoiceConfig()
     private var isLoadingPreviousChunk: Boolean = false
+    private var waitingForLookaheadChunk: Boolean = false
     private var isPlayingNotice: Boolean = false
     private val activeSectionFiles = mutableListOf<File>()
 
@@ -98,6 +121,11 @@ class ReadwiseMediaService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         tts = AdaptiveTtsSynthesizer(this)
+
+        // Pre-warm local Kokoro ONNX runtime while driver browses the article list
+        scope.launch {
+            tts.warmUp(currentVoiceConfig())
+        }
 
         speedIndex = nearestSpeedIndex(app.tokenStore.playbackSpeed)
 
@@ -175,6 +203,32 @@ class ReadwiseMediaService : MediaLibraryService() {
         mediaSession = MediaLibrarySession.Builder(this, carPlayer, LibraryCallback())
             .setMediaButtonPreferences(buildCustomButtons())
             .build()
+
+        // Quietly refresh Readwise library on Android Auto connect if stale (> 15 min)
+        scope.launch {
+            val staleMs = 15L * 60_000L
+            val lastSync = app.tokenStore.lastSyncedAtMs
+            if (
+                app.tokenStore.autoSyncEnabled &&
+                app.tokenStore.apiToken.isNotBlank() &&
+                System.currentTimeMillis() - lastSync > staleMs
+            ) {
+                val res = runCatching { app.repository.syncFromReadwise() }.getOrNull()
+                if (res?.isSuccess == true && isActive) {
+                    val folders = listOf("shortlist", "later", "new", "feed")
+                    val counts = folders.associateWith { loc ->
+                        app.repository.getArticlesForLocation(loc).size
+                    }
+                    withContext(Dispatchers.Main) {
+                        counts.forEach { (loc, count) ->
+                            runCatching {
+                                mediaSession.notifyChildrenChanged("loc:$loc", count, null)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun nearestSpeedIndex(target: Float): Int =
@@ -317,15 +371,222 @@ class ReadwiseMediaService : MediaLibraryService() {
         return wavDurationMs(activeSectionFiles.getOrNull(playlistIndex))
     }
 
-    private fun ensureLookaheadSynthesized(initialDelayMs: Long = 0L) {
+    /**
+     * Atomically cancels any prior article synthesis/queueing and clears ExoPlayer so
+     * rapid article taps in Android Auto can never stack or intermingle sections.
+     */
+    private fun beginNewPlaybackRequestOnMain(): Long {
+        val requestId = playbackSeq.incrementAndGet()
+        pendingSetItemsFuture?.let { prev ->
+            if (!prev.isDone) prev.cancel(false)
+        }
+        pendingSetItemsFuture = null
+        synthJob?.cancel()
+        lookaheadJob?.cancel()
+        progressJob?.cancel()
+        positionTickerJob?.cancel()
+        waitingForLookaheadChunk = false
+        isLoadingPreviousChunk = false
+        isPlayingNotice = false
+        activeArticle = null
+        activeChunks = emptyList()
+        activeChunkCount = 0
+        activeStartChunk = 0
+        nextChunkToQueue = 0
+        activeCacheDir = null
+        activeSectionFiles.clear()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        return requestId
+    }
+
+    private suspend fun prepareSpokenNotice(
+        title: String,
+        spokenText: String,
+        requestId: Long
+    ): PreparedPlayback.NoticeReady? {
+        if (playbackSeq.get() != requestId) return null
+        val voiceConfig = currentVoiceConfig()
+        val noticeDir = File(cacheDir, "tts/_notices").apply { mkdirs() }
+        val noticeFile = File(
+            noticeDir,
+            "notice_${app.tokenStore.voiceCacheKey()}_${spokenText.hashCode()}.wav"
+        )
+        val wav = try {
+            tts.synthesize(spokenText, noticeFile, voiceConfig)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
+        }
+        if (playbackSeq.get() != requestId) return null
+        touchFile(wav)
+        val item = MediaItem.Builder()
+            .setMediaId("notice:${spokenText.hashCode()}")
+            .setUri(Uri.fromFile(wav))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setDisplayTitle(title)
+                    .setSubtitle("Readwise Car")
+                    .setArtist("Readwise Car")
+                    .setAlbumTitle("Readwise Car")
+                    .setIsBrowsable(false)
+                    .setIsPlayable(true)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+                    .build()
+            ).build()
+        return PreparedPlayback.NoticeReady(noticeItem = item, noticeWav = wav)
+    }
+
+    private suspend fun prepareArticleFirstChunk(
+        docId: String,
+        requestId: Long
+    ): PreparedPlayback? {
+        if (playbackSeq.get() != requestId) return null
+
+        val doc = runCatching { app.repository.getArticleWithHtml(docId) }.getOrNull()
+        if (playbackSeq.get() != requestId) return null
+
+        val html = doc?.htmlContent
+        if (doc == null || html.isNullOrBlank()) {
+            return prepareSpokenNotice(
+                title = doc?.title ?: "Article not cached offline",
+                spokenText = "This article is not cached offline yet. Open Readwise Car on your phone while online to sync it.",
+                requestId = requestId
+            )
+        }
+
+        val chunks = ArticleParser.toSpeechChunks(html, doc.title, doc.author)
+        if (chunks.isEmpty()) {
+            return prepareSpokenNotice(
+                title = doc.title,
+                spokenText = "This article has no readable text available.",
+                requestId = requestId
+            )
+        }
+
+        val startChunk = resolveStartChunk(doc, chunks.size)
+        val resumePosMs = if (startChunk == doc.lastPlayedChunk) {
+            doc.lastPlayedPositionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+
+        val voiceConfig = currentVoiceConfig()
+        val dir = ttsCacheDir(doc.id)
+        val freshSpeedIdx = nearestSpeedIndex(app.tokenStore.playbackSpeed)
+
+        val firstWav = try {
+            tts.synthesize(
+                chunks[startChunk],
+                File(dir, "%04d.wav".format(startChunk)),
+                voiceConfig
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
+        }
+
+        if (playbackSeq.get() != requestId) return null
+        touchFile(firstWav)
+
+        return PreparedPlayback.ArticleReady(
+            doc = doc,
+            chunks = chunks,
+            startChunk = startChunk,
+            resumePosMs = resumePosMs,
+            firstWav = firstWav,
+            firstItem = chunkMediaItem(firstWav, doc, startChunk, chunks.size),
+            dir = dir,
+            voiceConfig = voiceConfig,
+            speedIdx = freshSpeedIdx
+        )
+    }
+
+    private fun commitPreparedStateOnMain(
+        prepared: PreparedPlayback,
+        requestId: Long,
+        applyToPlayerDirectly: Boolean
+    ): MediaSession.MediaItemsWithStartPosition? {
+        if (playbackSeq.get() != requestId) return null
+
+        return when (prepared) {
+            is PreparedPlayback.NoticeReady -> {
+                isPlayingNotice = true
+                waitingForLookaheadChunk = false
+                isLoadingPreviousChunk = false
+                activeArticle = null
+                activeChunks = emptyList()
+                activeChunkCount = 0
+                activeStartChunk = 0
+                nextChunkToQueue = 0
+                activeCacheDir = null
+                activeSectionFiles.clear()
+                activeSectionFiles.add(prepared.noticeWav)
+                exoPlayer.setPlaybackSpeed(1.0f)
+                if (applyToPlayerDirectly) {
+                    exoPlayer.setMediaItem(prepared.noticeItem)
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                }
+                MediaSession.MediaItemsWithStartPosition(listOf(prepared.noticeItem), 0, 0L)
+            }
+            is PreparedPlayback.ArticleReady -> {
+                isPlayingNotice = false
+                waitingForLookaheadChunk = false
+                isLoadingPreviousChunk = false
+                app.tokenStore.lastPlayedArticleId = prepared.doc.id
+                activeArticle = prepared.doc
+                activeChunks = prepared.chunks
+                activeChunkCount = prepared.chunks.size
+                activeStartChunk = prepared.startChunk
+                nextChunkToQueue = prepared.startChunk + 1
+                activeCacheDir = prepared.dir
+                activeVoiceConfig = prepared.voiceConfig
+                activeSectionFiles.clear()
+                activeSectionFiles.add(prepared.firstWav)
+                speedIndex = prepared.speedIdx
+                exoPlayer.setPlaybackSpeed(speeds[speedIndex])
+                mediaSession.setMediaButtonPreferences(buildCustomButtons())
+                if (applyToPlayerDirectly) {
+                    exoPlayer.setMediaItem(prepared.firstItem, prepared.resumePosMs)
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                    ensureLookaheadSynthesized(requestId)
+                }
+                MediaSession.MediaItemsWithStartPosition(
+                    listOf(prepared.firstItem),
+                    0,
+                    prepared.resumePosMs
+                )
+            }
+        }
+    }
+
+    private fun playArticleDirectly(docId: String) {
+        val requestId = beginNewPlaybackRequestOnMain()
+        synthJob = scope.launch {
+            val prepared = prepareArticleFirstChunk(docId, requestId) ?: return@launch
+            withContext(Dispatchers.Main) {
+                commitPreparedStateOnMain(prepared, requestId, applyToPlayerDirectly = true)
+            }
+            if (prepared is PreparedPlayback.ArticleReady && playbackSeq.get() == requestId) {
+                pruneTtsCacheIfNeeded(prepared.dir)
+            }
+        }
+    }
+
+    private fun ensureLookaheadSynthesized(requestId: Long, initialDelayMs: Long = 0L) {
         if (isPlayingNotice) return
+        if (playbackSeq.get() != requestId) return
         if (lookaheadJob?.isActive == true) return
-        val playbackId = activePlaybackId
         lookaheadJob = scope.launch {
             if (initialDelayMs > 0L) delay(initialDelayMs)
-            while (isActive) {
+            while (isActive && playbackSeq.get() == requestId) {
                 val task = withContext(Dispatchers.Main) {
-                    if (activePlaybackId != playbackId || isPlayingNotice) return@withContext null
+                    if (playbackSeq.get() != requestId || isPlayingNotice) return@withContext null
                     val doc = activeArticle ?: return@withContext null
                     val dir = activeCacheDir ?: return@withContext null
                     if (activeChunks.isEmpty()) return@withContext null
@@ -353,22 +614,34 @@ class ReadwiseMediaService : MediaLibraryService() {
                         File(task.dir, "%04d.wav".format(task.chunkIndex)),
                         task.voiceConfig
                     )
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Throwable) {
                     break
                 }
+                if (playbackSeq.get() != requestId) break
                 touchFile(wav)
 
                 val queued = withContext(Dispatchers.Main) {
                     if (
-                        activePlaybackId == playbackId &&
+                        playbackSeq.get() == requestId &&
                         activeArticle?.id == task.doc.id &&
                         nextChunkToQueue == task.chunkIndex
                     ) {
+                        val addedIndex = exoPlayer.mediaItemCount
                         activeSectionFiles.add(wav)
                         exoPlayer.addMediaItem(
                             chunkMediaItem(wav, task.doc, task.chunkIndex, task.totalChunks)
                         )
                         nextChunkToQueue++
+
+                        // Seamlessly resume if ExoPlayer reached the end of the previous section while synthesizing
+                        if (waitingForLookaheadChunk || exoPlayer.playbackState == Player.STATE_ENDED) {
+                            waitingForLookaheadChunk = false
+                            exoPlayer.seekTo(addedIndex, 0L)
+                            exoPlayer.prepare()
+                            exoPlayer.play()
+                        }
                         true
                     } else {
                         false
@@ -381,7 +654,7 @@ class ReadwiseMediaService : MediaLibraryService() {
 
     private fun rewindIntoPreviousResumedSection(negativeOffsetMs: Long) {
         if (isLoadingPreviousChunk) return
-        val playbackId = activePlaybackId
+        val requestId = playbackSeq.get()
         val doc = activeArticle ?: return
         val dir = activeCacheDir ?: return
         val prevChunk = activeStartChunk - 1
@@ -398,6 +671,7 @@ class ReadwiseMediaService : MediaLibraryService() {
                     File(dir, "%04d.wav".format(prevChunk)),
                     voiceConfig
                 )
+                if (playbackSeq.get() != requestId) return@launch
                 touchFile(prevWav)
                 val prevDuration = wavDurationMs(prevWav)
                 val seekPos = if (prevDuration > 0L) {
@@ -407,7 +681,7 @@ class ReadwiseMediaService : MediaLibraryService() {
                 }
                 withContext(Dispatchers.Main) {
                     if (
-                        activePlaybackId == playbackId &&
+                        playbackSeq.get() == requestId &&
                         activeArticle?.id == doc.id &&
                         activeStartChunk == prevChunk + 1
                     ) {
@@ -421,7 +695,7 @@ class ReadwiseMediaService : MediaLibraryService() {
                 }
             } catch (_: Throwable) {
                 withContext(Dispatchers.Main) {
-                    if (activePlaybackId == playbackId) {
+                    if (playbackSeq.get() == requestId) {
                         exoPlayer.seekTo(0L)
                     }
                 }
@@ -474,7 +748,7 @@ class ReadwiseMediaService : MediaLibraryService() {
                 } else {
                     exoPlayer.seekTo(targetPos)
                 }
-                ensureLookaheadSynthesized()
+                ensureLookaheadSynthesized(playbackSeq.get())
             }
             else -> exoPlayer.seekTo(targetPos.coerceAtLeast(0L))
         }
@@ -514,7 +788,7 @@ class ReadwiseMediaService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (isPlayingNotice) return
             touchFile(activeSectionFiles.getOrNull(exoPlayer.currentMediaItemIndex))
-            ensureLookaheadSynthesized()
+            ensureLookaheadSynthesized(playbackSeq.get())
             persistCurrentProgress(syncRemote = true)
         }
 
@@ -535,6 +809,16 @@ class ReadwiseMediaService : MediaLibraryService() {
                     return
                 }
                 val finished = activeArticle ?: return
+                if (activeChunkCount <= 0) return
+                val currentReqId = playbackSeq.get()
+
+                // If lookahead synthesis hasn't queued the remaining sections yet, wait instead of skipping articles
+                if (nextChunkToQueue < activeChunks.size) {
+                    waitingForLookaheadChunk = true
+                    ensureLookaheadSynthesized(currentReqId)
+                    return
+                }
+
                 scope.launch {
                     app.repository.saveProgress(
                         docId = finished.id,
@@ -543,10 +827,14 @@ class ReadwiseMediaService : MediaLibraryService() {
                         totalChunks = activeChunkCount,
                         syncRemote = true
                     )
-                    if (app.tokenStore.autoAdvance) {
+                    if (app.tokenStore.autoAdvance && playbackSeq.get() == currentReqId) {
                         val next = app.repository.getNextArticleInLocation(finished.location, finished.id)
-                        if (next != null) {
-                            playArticle(next.id)
+                        if (next != null && playbackSeq.get() == currentReqId) {
+                            withContext(Dispatchers.Main) {
+                                if (playbackSeq.get() == currentReqId) {
+                                    playArticleDirectly(next.id)
+                                }
+                            }
                         }
                     }
                 }
@@ -616,19 +904,15 @@ class ReadwiseMediaService : MediaLibraryService() {
                 ACTION_ARCHIVE -> {
                     val current = activeArticle
                     if (current != null) {
+                        val reqId = beginNewPlaybackRequestOnMain()
                         scope.launch {
                             val next = app.repository.getNextArticleInLocation(current.location, current.id)
                             app.repository.archiveArticle(current.id)
-                            if (next != null) {
-                                playArticle(next.id)
-                            } else {
+                            if (next != null && playbackSeq.get() == reqId) {
                                 withContext(Dispatchers.Main) {
-                                    lookaheadJob?.cancel()
-                                    activePlaybackId++
-                                    activeArticle = null
-                                    activeChunks = emptyList()
-                                    activeChunkCount = 0
-                                    exoPlayer.stop()
+                                    if (playbackSeq.get() == reqId) {
+                                        playArticleDirectly(next.id)
+                                    }
                                 }
                             }
                         }
@@ -638,10 +922,15 @@ class ReadwiseMediaService : MediaLibraryService() {
                     val current = activeArticle
                     if (current != null) {
                         persistCurrentProgress(syncRemote = true)
+                        val reqId = playbackSeq.get()
                         scope.launch {
                             val next = app.repository.getNextArticleInLocation(current.location, current.id)
-                            if (next != null) {
-                                playArticle(next.id)
+                            if (next != null && playbackSeq.get() == reqId) {
+                                withContext(Dispatchers.Main) {
+                                    if (playbackSeq.get() == reqId) {
+                                        playArticleDirectly(next.id)
+                                    }
+                                }
                             }
                         }
                     }
@@ -686,28 +975,47 @@ class ReadwiseMediaService : MediaLibraryService() {
                     )
                 } else {
                     val loc = parentId.removePrefix("loc:")
-                    app.repository.getArticlesForLocation(loc).map { doc ->
-                        val mins = (doc.wordCount / 200).coerceAtLeast(1)
-                        val pct = (doc.readingProgress * 100).toInt()
-                        val subtitle = if (pct in 1..99) {
-                            "${doc.author} · ${mins}m · $pct%"
-                        } else {
-                            "${doc.author} · ${mins}m"
-                        }
-                        MediaItem.Builder()
-                            .setMediaId("doc:${doc.id}")
-                            .setMediaMetadata(
-                                MediaMetadata.Builder()
-                                    .setTitle(doc.title)
-                                    .setArtist(subtitle)
-                                    .setArtworkUri(doc.imageUrl?.let(Uri::parse))
-                                    .setIsBrowsable(false)
-                                    .setIsPlayable(true)
-                                    .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
-                                    .build()
-                            ).build()
+                    app.repository.getArticlesForLocation(loc).map(::browseArticleItem)
+                }
+                future.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+            }
+            return future
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            val future = SettableFuture.create<LibraryResult<Void>>()
+            scope.launch {
+                val results = runCatching { app.repository.searchArticles(query) }.getOrDefault(emptyList())
+                withContext(Dispatchers.Main) {
+                    runCatching {
+                        session.notifySearchResultChanged(browser, query, results.size, params)
                     }
                 }
+                future.set(LibraryResult.ofVoid(params))
+            }
+            return future
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            scope.launch {
+                val matches = runCatching { app.repository.searchArticles(query) }.getOrDefault(emptyList())
+                val safeSize = pageSize.coerceAtLeast(1)
+                val fromIdx = (page.coerceAtLeast(0) * safeSize).coerceAtMost(matches.size)
+                val toIdx = (fromIdx + safeSize).coerceAtMost(matches.size)
+                val items = matches.subList(fromIdx, toIdx).map(::browseArticleItem)
                 future.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
             }
             return future
@@ -721,11 +1029,73 @@ class ReadwiseMediaService : MediaLibraryService() {
             startPositionMs: Long
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val selected = mediaItems.firstOrNull()
-            if (selected?.mediaId?.startsWith("doc:") == true) {
-                playArticle(selected.mediaId.removePrefix("doc:"))
-                return Futures.immediateFuture(
-                    MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
-                )
+            val explicitDocId = selected?.mediaId?.takeIf { it.startsWith("doc:") }?.removePrefix("doc:")
+            val voiceSearchQuery = selected?.requestMetadata?.searchQuery
+
+            if (explicitDocId != null || voiceSearchQuery != null) {
+                val requestId = beginNewPlaybackRequestOnMain()
+                val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                pendingSetItemsFuture = future
+
+                synthJob = scope.launch {
+                    try {
+                        val prepared = if (explicitDocId != null) {
+                            prepareArticleFirstChunk(explicitDocId, requestId)
+                        } else {
+                            val q = voiceSearchQuery.orEmpty().trim()
+                            val match = app.repository.searchArticles(q).firstOrNull()
+                            if (match != null) {
+                                prepareArticleFirstChunk(match.id, requestId)
+                            } else {
+                                val spoken = if (q.isNotEmpty()) {
+                                    "No matching Readwise article found for $q."
+                                } else {
+                                    "Your Readwise Car library is empty. Open the app on your phone to sync."
+                                }
+                                prepareSpokenNotice(
+                                    title = if (q.isNotEmpty()) "No match for "$q"" else "No articles synced",
+                                    spokenText = spoken,
+                                    requestId = requestId
+                                )
+                            }
+                        }
+
+                        if (prepared == null || playbackSeq.get() != requestId) {
+                            future.cancel(false)
+                            return@launch
+                        }
+                        val result = withContext(Dispatchers.Main) {
+                            commitPreparedStateOnMain(
+                                prepared = prepared,
+                                requestId = requestId,
+                                applyToPlayerDirectly = false
+                            )
+                        }
+                        if (result == null || playbackSeq.get() != requestId) {
+                            future.cancel(false)
+                            return@launch
+                        }
+                        future.set(result)
+
+                        if (prepared is PreparedPlayback.ArticleReady) {
+                            withContext(Dispatchers.Main) {
+                                if (playbackSeq.get() == requestId) {
+                                    ensureLookaheadSynthesized(requestId, initialDelayMs = 350L)
+                                }
+                            }
+                            pruneTtsCacheIfNeeded(prepared.dir)
+                        }
+                    } catch (_: CancellationException) {
+                        future.cancel(false)
+                    } catch (t: Throwable) {
+                        if (playbackSeq.get() == requestId) {
+                            future.setException(t)
+                        } else {
+                            future.cancel(false)
+                        }
+                    }
+                }
+                return future
             }
             return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
         }
@@ -736,234 +1106,157 @@ class ReadwiseMediaService : MediaLibraryService() {
             isForPlayback: Boolean
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-            scope.launch {
-                try {
-                    val doc = app.repository.getLastPlayedOrFirstArticle(app.tokenStore.lastPlayedArticleId)
-                    if (doc == null) {
-                        future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
-                        return@launch
-                    }
-
-                    if (!isForPlayback) {
-                        val previewItem = MediaItem.Builder()
-                            .setMediaId("doc:${doc.id}")
-                            .setMediaMetadata(
-                                MediaMetadata.Builder()
-                                    .setTitle(doc.title)
-                                    .setArtist(doc.author)
-                                    .setArtworkUri(doc.imageUrl?.let(Uri::parse))
-                                    .setIsBrowsable(false)
-                                    .setIsPlayable(true)
-                                    .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
-                                    .build()
-                            ).build()
+            if (!isForPlayback) {
+                scope.launch {
+                    try {
+                        val doc = app.repository.getLastPlayedOrFirstArticle(app.tokenStore.lastPlayedArticleId)
+                        if (doc == null) {
+                            future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                            return@launch
+                        }
                         future.set(
                             MediaSession.MediaItemsWithStartPosition(
-                                listOf(previewItem),
+                                listOf(browseArticleItem(doc)),
                                 0,
                                 doc.lastPlayedPositionMs.coerceAtLeast(0L)
                             )
                         )
-                        return@launch
+                    } catch (t: Throwable) {
+                        future.setException(t)
                     }
+                }
+                return future
+            }
 
-                    val loaded = runCatching { app.repository.getArticleWithHtml(doc.id) }.getOrNull()
-                    val html = loaded?.htmlContent
-                    if (loaded == null || html.isNullOrBlank()) {
+            val requestId = beginNewPlaybackRequestOnMain()
+            pendingSetItemsFuture = future
+            synthJob = scope.launch {
+                try {
+                    val doc = app.repository.getLastPlayedOrFirstArticle(app.tokenStore.lastPlayedArticleId)
+                    if (doc == null || playbackSeq.get() != requestId) {
                         future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
                         return@launch
                     }
-
-                    val chunks = ArticleParser.toSpeechChunks(html, loaded.title, loaded.author)
-                    if (chunks.isEmpty()) {
-                        future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                    val prepared = prepareArticleFirstChunk(doc.id, requestId)
+                    if (prepared == null || playbackSeq.get() != requestId) {
+                        future.cancel(false)
                         return@launch
                     }
-
-                    val startChunk = resolveStartChunk(loaded, chunks.size)
-                    val resumePosMs = if (startChunk == loaded.lastPlayedChunk) {
-                        loaded.lastPlayedPositionMs.coerceAtLeast(0L)
-                    } else {
-                        0L
-                    }
-
-                    val voiceConfig = currentVoiceConfig()
-                    val dir = ttsCacheDir(loaded.id)
-                    val firstWav = tts.synthesize(
-                        chunks[startChunk],
-                        File(dir, "%04d.wav".format(startChunk)),
-                        voiceConfig
-                    )
-                    touchFile(firstWav)
-                    val firstItem = chunkMediaItem(firstWav, loaded, startChunk, chunks.size)
-
-                    withContext(Dispatchers.Main) {
-                        lookaheadJob?.cancel()
-                        activePlaybackId++
-                        isPlayingNotice = false
-                        isLoadingPreviousChunk = false
-                        app.tokenStore.lastPlayedArticleId = loaded.id
-                        activeArticle = loaded
-                        activeChunks = chunks
-                        activeChunkCount = chunks.size
-                        activeStartChunk = startChunk
-                        nextChunkToQueue = startChunk + 1
-                        activeCacheDir = dir
-                        activeVoiceConfig = voiceConfig
-                        activeSectionFiles.clear()
-                        activeSectionFiles.add(firstWav)
-                        speedIndex = nearestSpeedIndex(app.tokenStore.playbackSpeed)
-                        exoPlayer.setPlaybackSpeed(speeds[speedIndex])
-                        mediaSession.setMediaButtonPreferences(buildCustomButtons())
-                    }
-
-                    future.set(
-                        MediaSession.MediaItemsWithStartPosition(
-                            listOf(firstItem),
-                            0,
-                            resumePosMs
+                    val result = withContext(Dispatchers.Main) {
+                        commitPreparedStateOnMain(
+                            prepared = prepared,
+                            requestId = requestId,
+                            applyToPlayerDirectly = false
                         )
-                    )
-
-                    pruneTtsCacheIfNeeded(dir)
-                    withContext(Dispatchers.Main) {
-                        ensureLookaheadSynthesized(initialDelayMs = 500L)
                     }
+                    if (result == null || playbackSeq.get() != requestId) {
+                        future.cancel(false)
+                        return@launch
+                    }
+                    future.set(result)
+
+                    if (prepared is PreparedPlayback.ArticleReady) {
+                        withContext(Dispatchers.Main) {
+                            if (playbackSeq.get() == requestId) {
+                                ensureLookaheadSynthesized(requestId, initialDelayMs = 450L)
+                            }
+                        }
+                        pruneTtsCacheIfNeeded(prepared.dir)
+                    }
+                } catch (_: CancellationException) {
+                    future.cancel(false)
                 } catch (t: Throwable) {
-                    future.setException(t)
+                    if (playbackSeq.get() == requestId) {
+                        future.setException(t)
+                    } else {
+                        future.cancel(false)
+                    }
                 }
             }
             return future
         }
     }
 
-    private suspend fun playSpokenNotice(title: String, spokenText: String) {
-        val voiceConfig = currentVoiceConfig()
-        val noticeDir = File(cacheDir, "tts/_notices").apply { mkdirs() }
-        val noticeFile = File(noticeDir, "notice_${app.tokenStore.voiceCacheKey()}_${spokenText.hashCode()}.wav")
-        val wav = runCatching { tts.synthesize(spokenText, noticeFile, voiceConfig) }.getOrNull() ?: return
-        touchFile(wav)
+    private fun safeArtworkUri(url: String?): Uri? {
+        val trimmed = url?.trim() ?: return null
+        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return null
+        return runCatching { Uri.parse(trimmed) }.getOrNull()
+    }
 
-        withContext(Dispatchers.Main) {
-            lookaheadJob?.cancel()
-            activePlaybackId++
-            isPlayingNotice = true
-            isLoadingPreviousChunk = false
-            activeArticle = null
-            activeChunks = emptyList()
-            activeChunkCount = 0
-            activeStartChunk = 0
-            nextChunkToQueue = 0
-            activeSectionFiles.clear()
-            activeSectionFiles.add(wav)
-
-            val item = MediaItem.Builder()
-                .setUri(Uri.fromFile(wav))
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(title)
-                        .setArtist("Readwise Car")
-                        .build()
-                ).build()
-            exoPlayer.setPlaybackSpeed(1.0f)
-            exoPlayer.setMediaItem(item)
-            exoPlayer.prepare()
-            exoPlayer.play()
+    private fun formatSourceLine(doc: ArticleEntity): String {
+        val source = doc.siteName.trim()
+        val author = doc.author.trim()
+        return when {
+            source.isNotBlank() && author.isNotBlank() && !source.equals(author, ignoreCase = true) ->
+                "$source · $author"
+            source.isNotBlank() -> source
+            author.isNotBlank() -> author
+            else -> "Readwise Reader"
         }
     }
 
-    private fun playArticle(docId: String) {
-        synthJob?.cancel()
-        lookaheadJob?.cancel()
-        synthJob = scope.launch {
-            val doc = runCatching { app.repository.getArticleWithHtml(docId) }.getOrNull()
-            val html = doc?.htmlContent
-            if (doc == null || html.isNullOrBlank()) {
-                playSpokenNotice(
-                    title = doc?.title ?: "Article not cached offline",
-                    spokenText = "This article is not cached offline yet. Open Readwise Car on your phone while online to sync it."
-                )
-                return@launch
-            }
-
-            val chunks = ArticleParser.toSpeechChunks(html, doc.title, doc.author)
-            if (chunks.isEmpty()) {
-                playSpokenNotice(
-                    title = doc.title,
-                    spokenText = "This article has no readable text available."
-                )
-                return@launch
-            }
-
-            val startChunk = resolveStartChunk(doc, chunks.size)
-            val resumePosMs = if (startChunk == doc.lastPlayedChunk) {
-                doc.lastPlayedPositionMs.coerceAtLeast(0L)
-            } else {
-                0L
-            }
-
-            val voiceConfig = currentVoiceConfig()
-            val dir = ttsCacheDir(doc.id)
-            val freshSpeedIdx = nearestSpeedIndex(app.tokenStore.playbackSpeed)
-
-            val firstWav = try {
-                tts.synthesize(
-                    chunks[startChunk],
-                    File(dir, "%04d.wav".format(startChunk)),
-                    voiceConfig
-                )
-            } catch (_: Throwable) {
-                return@launch
-            }
-            touchFile(firstWav)
-
-            withContext(Dispatchers.Main) {
-                lookaheadJob?.cancel()
-                activePlaybackId++
-                isPlayingNotice = false
-                isLoadingPreviousChunk = false
-                app.tokenStore.lastPlayedArticleId = doc.id
-                activeArticle = doc
-                activeChunks = chunks
-                activeChunkCount = chunks.size
-                activeStartChunk = startChunk
-                nextChunkToQueue = startChunk + 1
-                activeCacheDir = dir
-                activeVoiceConfig = voiceConfig
-                activeSectionFiles.clear()
-                activeSectionFiles.add(firstWav)
-                speedIndex = freshSpeedIdx
-                exoPlayer.setPlaybackSpeed(speeds[speedIndex])
-                mediaSession.setMediaButtonPreferences(buildCustomButtons())
-                exoPlayer.setMediaItem(
-                    chunkMediaItem(firstWav, doc, startChunk, chunks.size),
-                    resumePosMs
-                )
-                exoPlayer.prepare()
-                exoPlayer.play()
-                ensureLookaheadSynthesized()
-            }
-
-            pruneTtsCacheIfNeeded(dir)
-        }
+    private fun folderDisplayName(location: String): String = when (location) {
+        "shortlist" -> "Shortlist"
+        "later" -> "Later"
+        "new" -> "Inbox"
+        "feed" -> "Feed"
+        else -> "Readwise"
     }
 
-    private fun chunkMediaItem(file: File, doc: ArticleEntity, index: Int, total: Int) =
-        MediaItem.Builder()
+    private fun browseArticleItem(doc: ArticleEntity): MediaItem {
+        val mins = (doc.wordCount / 200).coerceAtLeast(1)
+        val pct = (doc.readingProgress * 100).toInt()
+        val onlineTag = if (doc.htmlContent.isNullOrBlank()) " · Online" else ""
+        val sourceLine = formatSourceLine(doc)
+        val subtitle = if (pct in 1..99) {
+            "$sourceLine · ${mins}m · $pct%$onlineTag"
+        } else {
+            "$sourceLine · ${mins}m$onlineTag"
+        }
+        val album = doc.siteName.trim().ifBlank { folderDisplayName(doc.location) }
+        val meta = MediaMetadata.Builder()
+            .setTitle(doc.title)
+            .setDisplayTitle(doc.title)
+            .setSubtitle(subtitle)
+            .setArtist(subtitle)
+            .setAlbumTitle(album)
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+        safeArtworkUri(doc.imageUrl)?.let { meta.setArtworkUri(it) }
+        return MediaItem.Builder()
+            .setMediaId("doc:${doc.id}")
+            .setMediaMetadata(meta.build())
+            .build()
+    }
+
+    private fun chunkMediaItem(file: File, doc: ArticleEntity, index: Int, total: Int): MediaItem {
+        val sourceLine = formatSourceLine(doc)
+        val subtitle = "$sourceLine · Section ${index + 1}/$total"
+        val album = doc.siteName.trim().ifBlank { folderDisplayName(doc.location) }
+        val meta = MediaMetadata.Builder()
+            .setTitle(doc.title)
+            .setDisplayTitle(doc.title)
+            .setSubtitle(subtitle)
+            .setArtist(subtitle)
+            .setAlbumTitle(album)
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+        safeArtworkUri(doc.imageUrl)?.let { meta.setArtworkUri(it) }
+        return MediaItem.Builder()
+            .setMediaId("doc:${doc.id}:chunk:$index")
             .setUri(Uri.fromFile(file))
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(doc.title)
-                    .setArtist("${doc.author} · Section ${index + 1}/$total")
-                    .setArtworkUri(doc.imageUrl?.let(Uri::parse))
-                    .build()
-            ).build()
+            .setMediaMetadata(meta.build())
+            .build()
+    }
 
     private fun folderItem(id: String, title: String) = MediaItem.Builder()
         .setMediaId(id)
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)
+                .setDisplayTitle(title)
                 .setIsBrowsable(true)
                 .setIsPlayable(false)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
@@ -971,6 +1264,8 @@ class ReadwiseMediaService : MediaLibraryService() {
         ).build()
 
     override fun onDestroy() {
+        playbackSeq.incrementAndGet()
+        pendingSetItemsFuture?.cancel(false)
         positionTickerJob?.cancel()
         lookaheadJob?.cancel()
         synthJob?.cancel()

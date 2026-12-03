@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.readwisecar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -75,4 +75,7 @@ dependencies {
     // Local Open-Weight Neural TTS (Kokoro-82M via Sherpa-ONNX v1.13.8) + .tar.bz2 Extraction
     implementation(files("libs/sherpa-onnx-1.13.8.aar"))
     implementation("org.apache.commons:commons-compress:1.27.1")
+
+    // Background Wi-Fi Auto-Sync before driving
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 }

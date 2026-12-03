@@ -19,6 +19,7 @@ data class ArticleEntity(
     @PrimaryKey val id: String,
     val title: String,
     val author: String,
+    val siteName: String = "",
     val category: String,
     val location: String,
     val wordCount: Int,
@@ -41,6 +42,23 @@ interface ArticleDao {
 
     @Query("SELECT * FROM articles WHERE location != 'archive' ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getMostRecentArticle(): ArticleEntity?
+
+    @Query(
+        "SELECT * FROM articles WHERE location != 'archive' AND (" +
+            "title LIKE '%' || :query || '%' OR " +
+            "author LIKE '%' || :query || '%' OR " +
+            "siteName LIKE '%' || :query || '%') " +
+            "ORDER BY CASE location WHEN 'shortlist' THEN 0 WHEN 'later' THEN 1 WHEN 'new' THEN 2 ELSE 3 END, " +
+            "updatedAt DESC LIMIT 30"
+    )
+    suspend fun searchArticles(query: String): List<ArticleEntity>
+
+    @Query(
+        "SELECT * FROM articles WHERE location != 'archive' " +
+            "ORDER BY CASE location WHEN 'shortlist' THEN 0 WHEN 'later' THEN 1 WHEN 'new' THEN 2 ELSE 3 END, " +
+            "updatedAt DESC LIMIT 20"
+    )
+    suspend fun getPriorityQueue(): List<ArticleEntity>
 
     @Query(
         "SELECT * FROM articles WHERE htmlContent IS NULL AND location != 'archive' " +
@@ -83,7 +101,7 @@ interface ArticleDao {
     suspend fun deleteArchived()
 }
 
-@Database(entities = [ArticleEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ArticleEntity::class], version = 3, exportSchema = false)
 abstract class ArticleDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
 
@@ -96,12 +114,20 @@ abstract class ArticleDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE articles ADD COLUMN siteName TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun create(context: Context): ArticleDatabase = Room.databaseBuilder(
             context.applicationContext,
             ArticleDatabase::class.java,
             "readwise_car.db"
         )
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
     }
 }

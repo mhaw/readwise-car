@@ -38,6 +38,14 @@ class TokenStore(context: Context) {
         get() = prefs.getBoolean("auto_advance", true)
         set(value) = prefs.edit().putBoolean("auto_advance", value).apply()
 
+    var autoSyncEnabled: Boolean
+        get() = prefs.getBoolean("auto_sync_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_sync_enabled", value).apply()
+
+    var lastSyncedAtMs: Long
+        get() = prefs.getLong("last_synced_at_ms", 0L)
+        set(value) = prefs.edit().putLong("last_synced_at_ms", value).apply()
+
     var lastPlayedArticleId: String
         get() = prefs.getString("last_played_article_id", "") ?: ""
         set(value) = prefs.edit().putString("last_played_article_id", value.trim()).apply()
@@ -45,7 +53,7 @@ class TokenStore(context: Context) {
     fun voiceCacheKey(): String {
         val raw = String.format(
             Locale.US,
-            "v3_%s_%d_%s_%.2f_%.2f",
+            "v4_%s_%d_%s_%.2f_%.2f",
             ttsEngine,
             kokoroSpeakerId,
             voiceName.ifBlank { "auto" },

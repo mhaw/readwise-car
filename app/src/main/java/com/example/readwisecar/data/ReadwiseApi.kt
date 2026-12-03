@@ -45,6 +45,7 @@ data class ReaderDocumentDto(
     val id: String,
     val title: String?,
     val author: String?,
+    val site_name: String?,
     val category: String?,
     val location: String?,
     val parent_id: String?,

@@ -27,6 +27,24 @@ class ReadwiseRepository(
         return if (idx in 0 until list.lastIndex) list[idx + 1] else null
     }
 
+    suspend fun searchArticles(rawQuery: String): List<ArticleEntity> {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return dao.getPriorityQueue()
+        val lower = q.lowercase()
+        val folderMatch = when {
+            lower.contains("shortlist") || lower.contains("short list") -> "shortlist"
+            lower == "later" || lower.contains("read later") || lower.contains("later list") -> "later"
+            lower == "inbox" || lower.contains("my inbox") || lower == "new" -> "new"
+            lower == "feed" || lower.contains("my feed") || lower.contains("rss") -> "feed"
+            else -> null
+        }
+        if (folderMatch != null) {
+            val items = dao.getByLocation(folderMatch)
+            if (items.isNotEmpty()) return items
+        }
+        return dao.searchArticles(q)
+    }
+
     suspend fun getLastPlayedOrFirstArticle(preferredId: String): ArticleEntity? {
         if (preferredId.isNotBlank()) {
             dao.getById(preferredId)?.let { existing ->
@@ -73,6 +91,7 @@ class ReadwiseRepository(
                         id = dto.id,
                         title = dto.title?.ifBlank { "Untitled" } ?: "Untitled",
                         author = dto.author?.ifBlank { "Readwise" } ?: "Readwise",
+                        siteName = dto.site_name?.trim().orEmpty(),
                         category = dto.category ?: "article",
                         location = dto.location ?: loc,
                         wordCount = dto.word_count ?: 0,
@@ -108,6 +127,7 @@ class ReadwiseRepository(
         }
 
         dao.deleteArchived()
+        tokenStore.lastSyncedAtMs = System.currentTimeMillis()
 
         // Pre-cache full HTML prioritizing Shortlist -> Later -> Inbox -> Feed
         val toCache = dao.getMissingHtml(limit = 12)
@@ -125,6 +145,7 @@ class ReadwiseRepository(
             delay(3200)
         }
 
+        tokenStore.lastSyncedAtMs = System.currentTimeMillis()
         onStatus("Sync complete: $totalSynced articles ready.")
         totalSynced
     }

@@ -4,6 +4,7 @@ import android.app.Application
 import com.example.readwisecar.data.ArticleDatabase
 import com.example.readwisecar.data.ReadwiseApi
 import com.example.readwisecar.data.ReadwiseRepository
+import com.example.readwisecar.data.ReadwiseSyncWorker
 import com.example.readwisecar.data.TokenStore
 
 class ReadwiseCarApp : Application() {
@@ -20,5 +21,6 @@ class ReadwiseCarApp : Application() {
             dao = database.articleDao(),
             tokenStore = tokenStore
         )
+        ReadwiseSyncWorker.syncSchedule(this, tokenStore.autoSyncEnabled)
     }
 }

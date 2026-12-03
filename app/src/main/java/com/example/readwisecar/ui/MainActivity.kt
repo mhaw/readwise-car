@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.readwisecar.ReadwiseCarApp
+import com.example.readwisecar.data.ReadwiseSyncWorker
 import com.example.readwisecar.tts.KokoroModelManager
 import com.example.readwisecar.tts.SherpaKokoroSynthesizer
 import com.example.readwisecar.tts.VoiceConfig
@@ -82,6 +84,17 @@ private fun formatVoiceLabel(voice: Voice): String {
     return "$region · $quality ($shortId)"
 }
 
+private fun formatLastSynced(epochMs: Long): String {
+    if (epochMs <= 0L) return "Never"
+    val diffMin = ((System.currentTimeMillis() - epochMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        diffMin < 1L -> "Just now"
+        diffMin < 60L -> "${diffMin}m ago"
+        diffMin < 24L * 60L -> "${diffMin / 60L}h ago"
+        else -> "${diffMin / (24L * 60L)}d ago"
+    }
+}
+
 @Composable
 private fun CompanionScreen(app: ReadwiseCarApp) {
     val context = LocalContext.current
@@ -89,6 +102,8 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
     val scrollState = rememberScrollState()
 
     var token by remember { mutableStateOf(app.tokenStore.apiToken) }
+    var autoSyncEnabled by remember { mutableStateOf(app.tokenStore.autoSyncEnabled) }
+    var lastSyncedAtMs by remember { mutableLongStateOf(app.tokenStore.lastSyncedAtMs) }
     var autoAdvance by remember { mutableStateOf(app.tokenStore.autoAdvance) }
     var carSpeed by remember { mutableFloatStateOf(app.tokenStore.playbackSpeed) }
     var baseRate by remember { mutableFloatStateOf(app.tokenStore.ttsBaseRate) }
@@ -246,6 +261,7 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
             Button(
                 onClick = {
                     app.tokenStore.apiToken = token
+                    ReadwiseSyncWorker.syncSchedule(context, autoSyncEnabled)
                     status = "Token saved locally."
                 }
             ) {
@@ -256,10 +272,15 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
                 enabled = !isSyncing,
                 onClick = {
                     app.tokenStore.apiToken = token
+                    ReadwiseSyncWorker.syncSchedule(context, autoSyncEnabled)
                     isSyncing = true
                     scope.launch {
                         val res = app.repository.syncFromReadwise { msg -> status = msg }
-                        res.onFailure { status = "Error: ${it.message}" }
+                        res.onSuccess {
+                            lastSyncedAtMs = app.tokenStore.lastSyncedAtMs
+                        }.onFailure {
+                            status = "Error: ${it.message}"
+                        }
                         isSyncing = false
                     }
                 }
@@ -269,6 +290,10 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
         }
 
         Text("Library: $totalCount articles ($cachedCount cached offline)")
+        Text(
+            "Last synced: ${formatLastSynced(lastSyncedAtMs)}",
+            style = MaterialTheme.typography.bodySmall
+        )
         Text("Status: $status", style = MaterialTheme.typography.bodyMedium)
 
         HorizontalDivider()
@@ -365,7 +390,7 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
                 }
             } else {
                 Text(
-                    "Kokoro-82M Ready (100% offline on-device)",
+                    "Kokoro-82M Ready (100% offline, car-warmed EQ). Try Bella, Sarah, Michael, or George for warmer tones.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -566,6 +591,30 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Text(
+                "Auto-sync before drive (Wi-Fi + on car connect)",
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = autoSyncEnabled,
+                onCheckedChange = { enabled ->
+                    autoSyncEnabled = enabled
+                    app.tokenStore.autoSyncEnabled = enabled
+                    ReadwiseSyncWorker.syncSchedule(context, enabled)
+                    status = if (enabled) {
+                        "Auto-sync enabled (every 6h on Wi-Fi + on Android Auto connect)."
+                    } else {
+                        "Auto-sync disabled."
+                    }
+                }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Text("Auto-advance to next article")
             Switch(
                 checked = autoAdvance,
@@ -592,7 +641,7 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
         HorizontalDivider()
 
         Text(
-            "Car controls: Rewind 15s and Forward 30s cross section boundaries seamlessly. Tap the numeric speed button to adjust pace anytime, Archive to clear finished articles, or Next Article in the overflow menu.",
+            "Voice & car controls: Say "Hey Google, play Shortlist on Readwise Car" or name a publication/author. Rewind 15s and Forward 30s cross sections seamlessly, and Speed / Archive / Next Article stay right on your head unit.",
             style = MaterialTheme.typography.bodySmall
         )
     }
