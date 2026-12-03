@@ -641,7 +641,7 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
         HorizontalDivider()
 
         Text(
-            "Voice & car controls: Say "Hey Google, play Shortlist on Readwise Car" or name a publication/author. Rewind 15s and Forward 30s cross sections seamlessly, and Speed / Archive / Next Article stay right on your head unit.",
+            "Voice & car controls: Say \"Hey Google, play Shortlist on Readwise Car\" or name a publication/author. Rewind 15s and Forward 30s cross sections seamlessly, and Speed / Archive / Next Article stay right on your head unit.",
             style = MaterialTheme.typography.bodySmall
         )
     }

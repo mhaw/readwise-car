@@ -1053,7 +1053,7 @@ class ReadwiseMediaService : MediaLibraryService() {
                                     "Your Readwise Car library is empty. Open the app on your phone to sync."
                                 }
                                 prepareSpokenNotice(
-                                    title = if (q.isNotEmpty()) "No match for "$q"" else "No articles synced",
+                                    title = if (q.isNotEmpty()) "No match for \"$q\"" else "No articles synced",
                                     spokenText = spoken,
                                     requestId = requestId
                                 )
