@@ -76,6 +76,8 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          # No checkout in this job, so gh can't infer the repo from .git
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           VERSION="${TAG#v}"
