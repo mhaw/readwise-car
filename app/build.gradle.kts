@@ -17,6 +17,16 @@ val sherpaAarUrl =
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaAarVersion/sherpa-onnx-$sherpaAarVersion.aar"
 val sherpaAarSha256 = "633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96"
 
+// Release builds get the version from the v* tag (APP_VERSION_NAME is set by CI); local builds use the fallback.
+val appVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.3.0"
+val appVersionCode = run {
+    val parts = Regex("""^(\d+)\.(\d+)(?:\.(\d+))?$""").matchEntire(appVersionName)
+        ?: error("APP_VERSION_NAME '$appVersionName' must be MAJOR.MINOR or MAJOR.MINOR.PATCH")
+    val (major, minor, patch) = parts.destructured.toList().map { it.ifEmpty { "0" }.toInt() }
+    require(minor < 100 && patch < 100) { "minor and patch must be < 100 to keep versionCode monotonic" }
+    major * 10_000 + minor * 100 + patch
+}
+
 fun sha256Hex(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
@@ -93,8 +103,8 @@ android {
         applicationId = "io.github.mhaw.readwisecar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

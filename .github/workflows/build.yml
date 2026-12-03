@@ -41,6 +41,10 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            export APP_VERSION_NAME="${GITHUB_REF_NAME#v}"
+            echo "Building version $APP_VERSION_NAME from tag"
+          fi
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease --stacktrace
 
