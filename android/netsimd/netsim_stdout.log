@@ -1,0 +1,132 @@
+root-canal I 12-03 18:07:54.218 test_model.cc:73                         StartTimer()
+Configuration file: /Users/mikehaw/Projects/ReadwiseCar-AndroidAuto/hostapd_46717.conf
+BSS count 1, BSSID mask 00:00:00:00:00:00 (0 bits)
+wlan1: interface state UNINITIALIZED->COUNTRY_UPDATE
+Previous country code , new country code US 
+Continue interface setup after channel list update
+root-canal I 12-03 18:07:56.216 controller_properties.cc:1316            DELETE_STORED_LINK_KEY command validation failed (c121,excluded)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1366            LE_ISO_READ_TEST_COUNTERS command validation failed (excluded,c46)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1367            LE_ISO_RECEIVE_TEST command validation failed (excluded,c46)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1368            LE_ISO_TEST_END command validation failed (excluded,c47)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1370            LE_ISO_TRANSMIT_TEST command validation failed (excluded,c45)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1388            LE_READ_ISO_LINK_QUALITY command validation failed (excluded,c50)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1389            LE_READ_ISO_TX_SYNC command validation failed (excluded,c45)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1408            LE_RECEIVER_TEST_V2 command validation failed (excluded,c13)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1421            LE_REQUEST_PEER_SCA command validation failed (excluded,c44)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1437            LE_SET_DATA_RELATED_ADDRESS_CHANGES command validation failed (excluded,c10)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1473            LE_TRANSMITTER_TEST_V2 command validation failed (excluded,c12)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1565            REMOTE_NAME_REQUEST_CANCEL command validation failed (c106,excluded)
+root-canal I 12-03 18:07:56.217 controller_properties.cc:1619            WRITE_DEFAULT_ERRONEOUS_DATA_REPORTING command validation failed (c135,excluded)
+root-canal I 12-03 18:07:56.221 dual_mode_controller.cc:268           0  updating the invalid packet handler
+root-canal I 12-03 18:07:56.221 test_model.cc:199                     0  Initialized device with address bb:bb:bb:00:00:01
+root-canal D 12-03 18:07:58.920 dual_mode_controller.cc:318           0  << Reset
+root-canal D 12-03 18:07:58.926 dual_mode_controller.cc:318           0  << Reset
+root-canal D 12-03 18:07:58.949 dual_mode_controller.cc:822           0  << Set Event Mask
+root-canal D 12-03 18:07:58.950 dual_mode_controller.cc:823           0     event_mask=0x3dbfffffffffffff
+root-canal D 12-03 18:07:58.951 dual_mode_controller.cc:794           0  << Write LE Host Support
+root-canal D 12-03 18:07:58.951 dual_mode_controller.cc:796           0     le_supported_host=true
+root-canal D 12-03 18:07:58.951 dual_mode_controller.cc:1187          0  << Read Local Name
+root-canal D 12-03 18:07:58.967 dual_mode_controller.cc:420           0  << Read Local Version Information
+root-canal D 12-03 18:07:58.973 dual_mode_controller.cc:466           0  << Read Local Supported Commands
+root-canal D 12-03 18:07:58.992 dual_mode_controller.cc:1659          0  << LE Read Local Supported Features Page 0
+root-canal D 12-03 18:07:58.999 dual_mode_controller.cc:2454          0  << LE Read Supported States
+root-canal D 12-03 18:07:59.006 dual_mode_controller.cc:498           0  << Read Local Extended Features
+root-canal D 12-03 18:07:59.006 dual_mode_controller.cc:499           0     page_number=0
+root-canal D 12-03 18:07:59.008 dual_mode_controller.cc:498           0  << Read Local Extended Features
+root-canal D 12-03 18:07:59.008 dual_mode_controller.cc:499           0     page_number=1
+root-canal D 12-03 18:07:59.008 dual_mode_controller.cc:498           0  << Read Local Extended Features
+root-canal D 12-03 18:07:59.008 dual_mode_controller.cc:499           0     page_number=2
+root-canal D 12-03 18:07:59.036 dual_mode_controller.cc:1517          0  << LE Set Event Mask
+root-canal D 12-03 18:07:59.036 dual_mode_controller.cc:1518          0     le_event_mask=0x74d02fe7f
+root-canal D 12-03 18:07:59.042 dual_mode_controller.cc:332           0  << Read Buffer Size
+root-canal D 12-03 18:07:59.045 dual_mode_controller.cc:1589          0  << LE Read Buffer Size V2
+root-canal D 12-03 18:07:59.046 dual_mode_controller.cc:486           0  << Read Local Supported Codecs V1
+root-canal D 12-03 18:07:59.053 dual_mode_controller.cc:1885          0  << LE Read Filter Accept List Size
+root-canal D 12-03 18:07:59.057 dual_mode_controller.cc:1947          0  << LE Read Resolving List Size
+root-canal D 12-03 18:07:59.065 dual_mode_controller.cc:1991          0  << LE Read Maximum Data Length
+root-canal D 12-03 18:07:59.068 dual_mode_controller.cc:764           0  << Write Simple Pairing Mode
+root-canal D 12-03 18:07:59.068 dual_mode_controller.cc:766           0     simple_pairing_mode=true
+root-canal D 12-03 18:07:59.069 dual_mode_controller.cc:808           0  << Write Secure Connections Host Support
+root-canal D 12-03 18:07:59.069 dual_mode_controller.cc:810           0     secure_connections_host_support=true
+root-canal D 12-03 18:07:59.070 dual_mode_controller.cc:2061          0  << LE Read Suggested Default Data Length
+root-canal D 12-03 18:07:59.072 dual_mode_controller.cc:3050          0  << LE Read Maximum Advertising Data Length
+root-canal D 12-03 18:07:59.073 dual_mode_controller.cc:3060          0  << LE Read Number of Supported Advertising Sets
+root-canal D 12-03 18:07:59.074 dual_mode_controller.cc:2331          0  << LE Read Periodic Advertiser List Size
+root-canal D 12-03 18:07:59.075 dual_mode_controller.cc:1562          0  << LE Set Host Feature
+root-canal D 12-03 18:07:59.075 dual_mode_controller.cc:1563          0     bit_number=32
+root-canal D 12-03 18:07:59.075 dual_mode_controller.cc:1564          0     bit_value=1
+root-canal D 12-03 18:07:59.076 dual_mode_controller.cc:1562          0  << LE Set Host Feature
+root-canal D 12-03 18:07:59.076 dual_mode_controller.cc:1563          0     bit_number=38
+root-canal D 12-03 18:07:59.076 dual_mode_controller.cc:1564          0     bit_value=1
+root-canal D 12-03 18:07:59.076 dual_mode_controller.cc:2499          0  << LE Get Vendor Capabilities
+root-canal D 12-03 18:07:59.076 dual_mode_controller.cc:456           0  << Read BD_ADDR
+root-canal D 12-03 18:07:59.077 dual_mode_controller.cc:2757          0  << LE APCF Read Extended Features
+Channel list update timeout - try to continue anyway
+Allowed channel: mode=1 chan=1 freq=2412 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=2 freq=2417 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=3 freq=2422 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=4 freq=2427 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=5 freq=2432 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=6 freq=2437 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=7 freq=2442 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=8 freq=2447 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=9 freq=2452 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=10 freq=2457 MHz max_tx_power=0 dBm
+Allowed channel: mode=1 chan=11 freq=2462 MHz max_tx_power=0 dBm
+Completing interface initialization
+Mode: IEEE 802.11g  Channel: 8  Frequency: 2447 MHz
+DFS 0 channels required radar detection
+RATE[0] rate=10 flags=0x1
+RATE[1] rate=20 flags=0x1
+RATE[2] rate=55 flags=0x1
+RATE[3] rate=110 flags=0x1
+hostapd_setup_bss(hapd=0x106f1ef60 (wlan1), first=1)
+wlan1: Flushing old station entries
+wlan1: Deauthenticate all stations
+Using interface wlan1 with hwaddr 00:13:10:85:fe:01 and ssid "AndroidWifi"
+wlan1: Event TX_STATUS (16) received
+unknown mgmt cb frame subtype 8
+wlan1: interface state COUNTRY_UPDATE->ENABLED
+wlan1: AP-ENABLED 
+wlan1: Setup of interface done.
+root-canal D 12-03 18:08:00.307 dual_mode_controller.cc:1647          0  << LE Set Resolvable Private Address Timeout
+root-canal D 12-03 18:08:00.309 dual_mode_controller.cc:1092          0  << Write Default Link Policy Settings
+root-canal D 12-03 18:08:00.309 dual_mode_controller.cc:1093          0     default_link_policy_settings=0x7
+root-canal D 12-03 18:08:00.311 dual_mode_controller.cc:846           0  << Write Inquiry Mode
+root-canal D 12-03 18:08:00.311 dual_mode_controller.cc:847           0     inquiry_mode=RSSI_OR_EXTENDED
+root-canal D 12-03 18:08:00.312 dual_mode_controller.cc:869           0  << Write Page Scan Type
+root-canal D 12-03 18:08:00.312 dual_mode_controller.cc:871           0     page_scan_type=INTERLACED
+root-canal D 12-03 18:08:00.314 dual_mode_controller.cc:892           0  << Write Inquiry Scan Type
+root-canal D 12-03 18:08:00.314 dual_mode_controller.cc:894           0     inquiry_scan_type=INTERLACED
+root-canal D 12-03 18:08:00.318 dual_mode_controller.cc:966           0  << Write Class of Device
+root-canal D 12-03 18:08:00.318 dual_mode_controller.cc:967           0     class_of_device=0x5a020c
+root-canal D 12-03 18:08:00.325 dual_mode_controller.cc:989           0  << Write Page Timeout
+root-canal D 12-03 18:08:00.325 dual_mode_controller.cc:990           0     page_timeout=8192
+root-canal D 12-03 18:08:00.338 dual_mode_controller.cc:1187          0  << Read Local Name
+root-canal D 12-03 18:08:00.341 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:00.343 dual_mode_controller.cc:1197          0  << Write Local Name
+root-canal D 12-03 18:08:00.345 dual_mode_controller.cc:1670          0  << LE Set Random Address
+root-canal D 12-03 18:08:00.345 dual_mode_controller.cc:1671          0     random_address=79:0b:d3:70:22:59
+root-canal D 12-03 18:08:00.345 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:00.857 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:00.944 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:00.945 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.222 dual_mode_controller.cc:1246          0  << Write Voice Setting
+root-canal D 12-03 18:08:01.222 dual_mode_controller.cc:1247          0     voice_setting=0x60
+root-canal D 12-03 18:08:01.222 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.223 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.720 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.787 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.787 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.789 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:01.790 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:02.214 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal D 12-03 18:08:02.352 dual_mode_controller.cc:1324          0  << Write Inquiry Scan Activity
+root-canal D 12-03 18:08:02.354 dual_mode_controller.cc:1348          0  << Write Scan Enable
+root-canal D 12-03 18:08:02.354 dual_mode_controller.cc:1349          0     scan_enable=NO_SCANS
+root-canal D 12-03 18:08:02.354 dual_mode_controller.cc:1302          0  << Write Page Scan Activity
+root-canal D 12-03 18:08:02.355 dual_mode_controller.cc:1348          0  << Write Scan Enable
+root-canal D 12-03 18:08:02.355 dual_mode_controller.cc:1349          0     scan_enable=PAGE_SCAN_ONLY
+root-canal D 12-03 18:08:02.681 dual_mode_controller.cc:1208          0  << Write Extended Inquiry Response
+root-canal I 12-03 18:08:34.074 hci_device.cc:97                      0  HCI transport closed
+root-canal I 12-03 18:08:34.082 test_model.cc:79                         StopTimer()

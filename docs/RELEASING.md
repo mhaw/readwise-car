@@ -52,6 +52,21 @@ adb install -r readwise-car-1.3.1.apk        # later updates keep data
 
 Then in the phone app: enter the token, download Kokoro, Sync Now, check the queue preview.
 
+## Headless car tests
+
+`ReadwiseMediaServiceTest` connects to the media service the way Android Auto does and checks the
+browse tree, the metadata the center display and cluster show, custom actions, and playback.
+Gradle boots a windowless emulator for it:
+
+```sh
+JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+  ./gradlew pixel6Api35DebugAndroidTest -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
+```
+
+Results and per-test logcat land in `app/build/outputs/androidTest-results/managedDevice/`.
+The tests replace the article database, so they skip themselves on any device with a Readwise
+token saved. CI runs them on pull requests and manual runs (`gh workflow run build.yml`).
+
 ## Android Auto / XC40 checklist
 
 - [ ] App appears in the AA launcher (center display)

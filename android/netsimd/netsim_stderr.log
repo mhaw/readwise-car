@@ -1,0 +1,103 @@
+netsimd I 12-03 23:07:53.199 daemon/src/rust_main.rs:112 - netsim artifacts path: "/Users/mikehaw/Projects/ReadwiseCar-AndroidAuto/android/netsimd"
+netsimd I 12-03 23:07:53.200 daemon/src/rust_main.rs:113 - NetsimdArgs {
+    fd_startup_str: None,
+    no_cli_ui: true,
+    no_web_ui: true,
+    pcap: false,
+    disable_address_reuse: false,
+    hci_port: None,
+    connector_instance: None,
+    instance: None,
+    logtostderr: false,
+    dev: false,
+    forward_host_mdns: false,
+    vsock: None,
+    config: None,
+    host_dns: Some(
+        "100.100.100.100,fd7a:115c:a1e0::53",
+    ),
+    http_proxy: None,
+    wifi_tap: None,
+    wifi: None,
+    test_beacons: false,
+    no_test_beacons: false,
+    no_shutdown: false,
+    verbose: false,
+    version: false,
+    debug: DebugArgs {
+        debug_no_traffic: false,
+        debug_no_network: false,
+        debug_no_wmedium: false,
+        debug_no_mdns_wmedium: false,
+        debug_no_guest_to_host_mdns: false,
+    },
+    rssi: None,
+}
+netsimd I 12-03 23:07:53.200 daemon/src/rust_main.rs:266 - Netsim Version: 0.3.88, OS: macos, Arch: aarch64
+netsimd E 12-03 23:07:53.200 common/src/util/ini_file.rs:162 - Unable to find netsim ini file: "/Users/mikehaw/Projects/ReadwiseCar-AndroidAuto/netsim.ini"
+netsimd I 12-03 23:07:53.201 daemon/src/rust_main.rs:453 - get_server_address(1) returned None. Retrying...
+netsimd E 12-03 23:07:54.202 common/src/util/ini_file.rs:162 - Unable to find netsim ini file: "/Users/mikehaw/Projects/ReadwiseCar-AndroidAuto/netsim.ini"
+netsimd W 12-03 23:07:54.202 daemon/src/rust_main.rs:450 - get_server_address(1) returned None.
+netsimd I 12-03 23:07:54.202 daemon/src/rust_main.rs:304 - Config {
+    bluetooth: MessageField(
+        Some(
+            Bluetooth {
+                properties: MessageField(
+                    None,
+                ),
+                disable_address_reuse: None,
+                test_beacons: Some(
+                    false,
+                ),
+                special_fields: SpecialFields {
+                    unknown_fields: UnknownFields {
+                        fields: None,
+                    },
+                    cached_size: CachedSize {
+                        size: 0,
+                    },
+                },
+            },
+        ),
+    ),
+    wifi: MessageField(
+        None,
+    ),
+    capture: MessageField(
+        None,
+    ),
+    special_fields: SpecialFields {
+        unknown_fields: UnknownFields {
+            fields: None,
+        },
+        cached_size: CachedSize {
+            size: 0,
+        },
+    },
+}
+netsimd I 12-03 23:07:54.231 libslirp-rs/src/libslirp.rs:970 - libslirp: initialization completed.
+netsimd W 12-03 23:07:54.236 hostapd.rs:538 - Unable to set virtio driver socket. Retrying...
+netsimd I 12-03 23:07:54.237 daemon/src/wireless/uwb.rs:126 - PICA STARTED
+netsimd I 12-03 23:07:54.247 daemon/src/grpc_server/server.rs:70 - Rust gRPC listening on localhost:54016
+netsimd W 12-03 23:07:54.249 daemon/src/service.rs:147 - run_websocket_server error: environment variable not found
+netsimd I 12-03 23:07:54.249 daemon/src/transport/socket.rs:72 - Hci socket server is listening on: 6402
+netsimd I 12-03 23:07:54.250 daemon/src/service.rs:80 - netsim generated zip files in temp directory has been removed.
+netsimd I 12-03 23:07:56.191 daemon/src/grpc_server/backend.rs:118 - grpc_server new packet_stream for peer ipv6:%5B::1%5D:54027
+netsimd I 12-03 23:07:56.215 daemon/src/grpc_server/backend.rs:96 - Assigned MAC BB:BB:BB:00:00:01 to AVD /Users/mikehaw/.android/avd/gradle-managed/dev35_google_apis_arm64-v8a_Pixel_6.ini
+netsimd I 12-03 23:07:56.215 daemon/src/events.rs:120 - DeviceAdded(DeviceAdded { id: 1, name: "dev35_google_apis_arm64-v8a_Pixel_6", builtin: false, device_stats: NetsimDeviceStats { device_id: Some(1), kind: Some("EMULATOR"), version: Some("36.4.10.0"), sdk_version: Some("35"), build_id: Some("AE3A.240806.043"), variant: Some("sdk_gphone64_arm64-userdebug"), arch: Some("arm64-v8a"), special_fields: SpecialFields { unknown_fields: UnknownFields { fields: None }, cached_size: CachedSize { size: 0 } } } })
+netsimd I 12-03 23:07:56.220 hci_packet_transport.cc:80 - hci_packet_transport: registered
+netsimd I 12-03 23:07:56.221 bluetooth_facade.cc:402 - Creating HCI rootcanal_id: 0 for chip_id: 1000
+netsimd I 12-03 23:07:56.221 daemon/src/wireless/bluetooth.rs:184 - Bluetooth WirelessChip created with rootcanal_id: 0 chip_id: 1000
+netsimd I 12-03 23:07:56.221 daemon/src/events.rs:120 - ChipAdded(ChipAdded { chip_id: 1000, chip_kind: BLUETOOTH, device_name: "dev35_google_apis_arm64-v8a_Pixel_6", builtin: false })
+netsimd I 12-03 23:07:56.221 daemon/src/captures/capture.rs:283 - Capture event: ChipAdded chip_id: 1000 device_name: dev35_google_apis_arm64-v8a_Pixel_6
+netsimd I 12-03 23:07:56.222 daemon/src/wireless/packet.rs:89 - register_transport: started thread chip_id: 1000
+netsimd I 12-03 23:08:34.073 daemon/src/wireless/packet.rs:93 - register_transport: finished thread chip_id: 1000
+netsimd I 12-03 23:08:34.073 bluetooth_facade.cc:332 - Removing HCI chip rootcanal_id: 0.
+netsimd I 12-03 23:08:34.074 hci_packet_transport.cc:136 - hci_packet_transport remove from netsim
+netsimd I 12-03 23:08:34.074 daemon/src/events.rs:120 - DeviceRemoved(DeviceRemoved { id: 1, name: "dev35_google_apis_arm64-v8a_Pixel_6", builtin: false })
+netsimd I 12-03 23:08:34.074 hci_packet_transport.cc:151 - hci_packet_transport close from rootcanal
+netsimd I 12-03 23:08:34.074 daemon/src/events.rs:120 - ChipRemoved(ChipRemoved { chip_id: 1000, device_id: 1, remaining_nonbuiltin_devices: 0, radio_stats: [NetsimRadioStats { device_id: None, kind: Some(BLUETOOTH_LOW_ENERGY), duration_secs: Some(37), tx_count: Some(0), rx_count: Some(0), tx_bytes: None, rx_bytes: None, invalid_packets: [], special_fields: SpecialFields { unknown_fields: UnknownFields { fields: None }, cached_size: CachedSize { size: 0 } } }, NetsimRadioStats { device_id: None, kind: Some(BLUETOOTH_CLASSIC), duration_secs: Some(37), tx_count: Some(0), rx_count: Some(0), tx_bytes: None, rx_bytes: None, invalid_packets: [], special_fields: SpecialFields { unknown_fields: UnknownFields { fields: None }, cached_size: CachedSize { size: 0 } } }] })
+netsimd I 12-03 23:08:34.075 daemon/src/captures/capture.rs:287 - Capture event: ChipRemoved chip_id: 1000
+netsimd I 12-03 23:08:34.075 daemon/src/events.rs:120 - ShutDown(ShutDown { reason: "last device disconnected" })
+netsimd I 12-03 23:08:34.075 daemon/src/rust_main.rs:161 - Netsim is shutdown: last device disconnected
+netsimd I 12-03 23:08:34.080 daemon/src/rust_main.rs:430 - Removed netsim ini file
