@@ -32,18 +32,20 @@ object ArticleParser {
 
         val pieces = mutableListOf<String>()
         val clauseBuf = StringBuilder()
+        // Leave room for the "." appended when a piece is flushed
+        val bufLimit = MAX_SENTENCE_CHARS - 1
         for (clause in clean.split(Regex("(?<=[,;:])\\s+"))) {
-            if (clauseBuf.isNotEmpty() && clauseBuf.length + clause.length + 1 > MAX_SENTENCE_CHARS) {
+            if (clauseBuf.isNotEmpty() && clauseBuf.length + clause.length + 1 > bufLimit) {
                 pieces.add(clauseBuf.toString().trim().let { if (it.last() !in setOf('.', '!', '?')) "$it." else it })
                 clauseBuf.clear()
             }
-            if (clause.length <= MAX_SENTENCE_CHARS) {
+            if (clause.length <= bufLimit) {
                 if (clauseBuf.isNotEmpty()) clauseBuf.append(' ')
                 clauseBuf.append(clause)
             } else {
                 // Hard wrap long punctuation-free spans on word boundaries
                 for (word in clause.split(' ')) {
-                    if (clauseBuf.isNotEmpty() && clauseBuf.length + word.length + 1 > MAX_SENTENCE_CHARS) {
+                    if (clauseBuf.isNotEmpty() && clauseBuf.length + word.length + 1 > bufLimit) {
                         pieces.add(clauseBuf.toString().trim() + ".")
                         clauseBuf.clear()
                     }

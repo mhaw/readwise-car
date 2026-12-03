@@ -46,7 +46,7 @@ jobs:
             echo "Building version $APP_VERSION_NAME from tag"
           fi
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --stacktrace
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v6
