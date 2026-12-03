@@ -1,4 +1,4 @@
-package com.example.readwisecar.data
+package io.github.mhaw.readwisecar.data
 
 import android.content.Context
 import java.util.Locale

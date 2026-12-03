@@ -1,4 +1,4 @@
-package com.example.readwisecar.tts
+package io.github.mhaw.readwisecar.tts
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException

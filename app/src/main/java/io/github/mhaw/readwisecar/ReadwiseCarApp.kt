@@ -1,11 +1,11 @@
-package com.example.readwisecar
+package io.github.mhaw.readwisecar
 
 import android.app.Application
-import com.example.readwisecar.data.ArticleDatabase
-import com.example.readwisecar.data.ReadwiseApi
-import com.example.readwisecar.data.ReadwiseRepository
-import com.example.readwisecar.data.ReadwiseSyncWorker
-import com.example.readwisecar.data.TokenStore
+import io.github.mhaw.readwisecar.data.ArticleDatabase
+import io.github.mhaw.readwisecar.data.ReadwiseApi
+import io.github.mhaw.readwisecar.data.ReadwiseRepository
+import io.github.mhaw.readwisecar.data.ReadwiseSyncWorker
+import io.github.mhaw.readwisecar.data.TokenStore
 
 class ReadwiseCarApp : Application() {
     lateinit var tokenStore: TokenStore

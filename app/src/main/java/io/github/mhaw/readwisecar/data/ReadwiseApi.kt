@@ -1,4 +1,4 @@
-package com.example.readwisecar.data
+package io.github.mhaw.readwisecar.data
 
 import retrofit2.Response
 import retrofit2.Retrofit

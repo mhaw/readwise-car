@@ -8,7 +8,7 @@ Personal Android Auto audio player for Readwise Reader articles using local **Ko
 - **Exact Resume**: Saves chunk + millisecond position and supports Android Auto Playback Resumption.
 
 ## Configuration
-- **Package ID**: `com.example.readwisecar`
+- **Package ID**: `io.github.mhaw.readwisecar`
 - **Default Playback Speed**: `1x`
 - **Offline HTML Pre-Cache**: `12` articles per sync
 - **Auto-Advance**: `Enabled`

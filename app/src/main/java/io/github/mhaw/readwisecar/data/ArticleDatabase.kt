@@ -1,4 +1,4 @@
-package com.example.readwisecar.data
+package io.github.mhaw.readwisecar.data
 
 import android.content.Context
 import androidx.room.Dao
@@ -54,6 +54,20 @@ interface ArticleDao {
     suspend fun searchArticles(query: String): List<ArticleEntity>
 
     @Query(
+        "SELECT * FROM articles WHERE htmlContent IS NOT NULL AND htmlContent != '' AND location != 'archive' " +
+            "ORDER BY CASE location WHEN 'shortlist' THEN 0 WHEN 'later' THEN 1 WHEN 'new' THEN 2 ELSE 3 END, " +
+            "updatedAt DESC"
+    )
+    suspend fun getReadyQueue(): List<ArticleEntity>
+
+    @Query(
+        "SELECT * FROM articles WHERE htmlContent IS NOT NULL AND htmlContent != '' AND location != 'archive' " +
+            "ORDER BY CASE location WHEN 'shortlist' THEN 0 WHEN 'later' THEN 1 WHEN 'new' THEN 2 ELSE 3 END, " +
+            "updatedAt DESC"
+    )
+    fun observeReadyQueue(): Flow<List<ArticleEntity>>
+
+    @Query(
         "SELECT * FROM articles WHERE location != 'archive' " +
             "ORDER BY CASE location WHEN 'shortlist' THEN 0 WHEN 'later' THEN 1 WHEN 'new' THEN 2 ELSE 3 END, " +
             "updatedAt DESC LIMIT 20"
@@ -91,11 +105,11 @@ interface ArticleDao {
     @Query("UPDATE articles SET location = :location WHERE id = :id")
     suspend fun updateLocation(id: String, location: String)
 
-    @Query("DELETE FROM articles WHERE location = :location AND id NOT IN (:activeIds)")
-    suspend fun deleteRemovedInLocation(location: String, activeIds: List<String>)
+    @Query("DELETE FROM articles WHERE location != 'archive' AND id NOT IN (:activeIds)")
+    suspend fun deleteNonArchivedNotIn(activeIds: List<String>): Int
 
-    @Query("DELETE FROM articles WHERE location = :location")
-    suspend fun deleteAllInLocation(location: String)
+    @Query("DELETE FROM articles WHERE location != 'archive'")
+    suspend fun deleteAllNonArchived(): Int
 
     @Query("DELETE FROM articles WHERE location = 'archive'")
     suspend fun deleteArchived()

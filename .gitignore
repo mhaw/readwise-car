@@ -1,0 +1,17 @@
+# Android / Gradle
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+
+# Downloaded native AAR & release signing keys
+app/libs/*.aar
+app/libs/*.tmp
+*.jks
+*.keystore

@@ -1,3 +1,9 @@
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,19 +11,126 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val sherpaAarVersion = "1.13.8"
+val sherpaAarFile = layout.projectDirectory.file("libs/sherpa-onnx-$sherpaAarVersion.aar").asFile
+val sherpaAarUrl =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaAarVersion/sherpa-onnx-$sherpaAarVersion.aar"
+val sherpaAarSha256 = "633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96"
+
+fun sha256Hex(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(8192)
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            digest.update(buf, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+val downloadSherpaOnnxAar by tasks.registering {
+    description = "Downloads sherpa-onnx-$sherpaAarVersion.aar into app/libs if missing and verifies SHA-256."
+    group = "build setup"
+    outputs.file(sherpaAarFile)
+
+    doLast {
+        if (!sherpaAarFile.exists()) {
+            sherpaAarFile.parentFile.mkdirs()
+            val tmpFile = File(sherpaAarFile.parentFile, "${sherpaAarFile.name}.tmp")
+            try {
+                logger.lifecycle("Downloading $sherpaAarUrl ...")
+                val conn = (URI(sherpaAarUrl).toURL().openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                    setRequestProperty("User-Agent", "ReadwiseCar-Gradle")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) {
+                        throw GradleException("Failed to download $sherpaAarUrl: HTTP ${conn.responseCode}")
+                    }
+                    conn.inputStream.use { input ->
+                        tmpFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                val actual = sha256Hex(tmpFile)
+                if (!actual.equals(sherpaAarSha256, ignoreCase = true)) {
+                    tmpFile.delete()
+                    throw GradleException(
+                        "SHA-256 mismatch for ${sherpaAarFile.name}: expected $sherpaAarSha256, got $actual"
+                    )
+                }
+                if (!tmpFile.renameTo(sherpaAarFile)) {
+                    tmpFile.copyTo(sherpaAarFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } catch (t: Throwable) {
+                tmpFile.delete()
+                throw t
+            }
+        } else {
+            val actual = sha256Hex(sherpaAarFile)
+            if (!actual.equals(sherpaAarSha256, ignoreCase = true)) {
+                throw GradleException(
+                    "Existing ${sherpaAarFile.name} failed SHA-256 check: expected $sherpaAarSha256, got $actual. Delete it to re-download."
+                )
+            }
+        }
+    }
+}
+
 android {
-    namespace = "com.example.readwisecar"
+    namespace = "io.github.mhaw.readwisecar"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.readwisecar"
+        applicationId = "io.github.mhaw.readwisecar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("KEYSTORE_FILE")
+            val keystoreBase64 = System.getenv("KEYSTORE_BASE64")
+            val ksFile = when {
+                !keystorePath.isNullOrBlank() -> file(keystorePath)
+                !keystoreBase64.isNullOrBlank() -> {
+                    val decoded = layout.buildDirectory.file("signing/release.keystore").get().asFile
+                    decoded.parentFile.mkdirs()
+                    decoded.writeBytes(Base64.getMimeDecoder().decode(keystoreBase64))
+                    decoded
+                }
+                else -> null
+            }
+            if (ksFile != null && ksFile.exists()) {
+                storeFile = ksFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
         }
     }
 
@@ -47,6 +160,10 @@ android {
     }
 }
 
+tasks.named("preBuild") {
+    dependsOn(downloadSherpaOnnxAar)
+}
+
 dependencies {
     val media3Version = "1.11.1"
     val roomVersion = "2.7.1"
@@ -73,7 +190,9 @@ dependencies {
     implementation("org.jsoup:jsoup:1.18.3")
 
     // Local Open-Weight Neural TTS (Kokoro-82M via Sherpa-ONNX v1.13.8) + .tar.bz2 Extraction
-    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
+    implementation(files(sherpaAarFile) {
+        builtBy(downloadSherpaOnnxAar)
+    })
     implementation("org.apache.commons:commons-compress:1.27.1")
 
     // Background Wi-Fi Auto-Sync before driving

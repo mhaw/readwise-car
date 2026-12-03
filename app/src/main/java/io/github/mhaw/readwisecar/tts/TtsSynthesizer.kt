@@ -1,9 +1,10 @@
-package com.example.readwisecar.tts
+package io.github.mhaw.readwisecar.tts
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
@@ -11,15 +12,18 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeoutException
 import kotlin.coroutines.coroutineContext
 
 data class VoiceConfig(
@@ -109,12 +113,20 @@ class AndroidTtsSynthesizer(context: Context) : TtsSynthesizer {
                 error("synthesizeToFile returned $res")
             }
             try {
-                deferred.await()
+                withTimeout(30_000L) {
+                    deferred.await()
+                }
                 if (!tmpFile.renameTo(outFile)) {
                     tmpFile.copyTo(outFile, overwrite = true)
                     tmpFile.delete()
                 }
                 outFile
+            } catch (te: TimeoutCancellationException) {
+                Log.w("ReadwiseTts", "Android TTS timed out after 30000ms for ${outFile.name}; stopping TTS and deleting temp file")
+                pending.remove(id)
+                runCatching { tts.stop() }
+                tmpFile.delete()
+                throw TimeoutException("Android TTS timed out after 30s for ${outFile.name}")
             } catch (ce: CancellationException) {
                 pending.remove(id)
                 runCatching { tts.stop() }
@@ -386,9 +398,16 @@ class AdaptiveTtsSynthesizer(private val context: Context) : TtsSynthesizer {
                 return getKokoroTts().synthesize(text, outFile, config)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // Fall back cleanly to on-device Android TTS if Kokoro encounters a runtime error
+            } catch (t: Throwable) {
+                // Fall back to Android TTS without writing a fallback WAV into the Kokoro-keyed cache
+                Log.w("ReadwiseTts", "Kokoro synth failed for ${outFile.name}; falling back to Android TTS: ${t.message}", t)
                 outFile.delete()
+                val fallbackDir = File(
+                    context.cacheDir,
+                    "tts/_fallback/${outFile.parentFile?.name ?: "misc"}"
+                ).apply { mkdirs() }
+                val fallbackFile = File(fallbackDir, outFile.name)
+                return getAndroidTts().synthesize(text, fallbackFile, config)
             }
         } else if (kokoroTts != null) {
             // Release native ONNX memory immediately if user switched away from or deleted Kokoro

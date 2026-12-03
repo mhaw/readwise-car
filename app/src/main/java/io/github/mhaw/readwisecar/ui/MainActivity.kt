@@ -1,4 +1,4 @@
-package com.example.readwisecar.ui
+package io.github.mhaw.readwisecar.ui
 
 import android.content.Intent
 import android.media.MediaPlayer
@@ -7,6 +7,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +24,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -45,28 +47,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.readwisecar.ReadwiseCarApp
-import com.example.readwisecar.data.ReadwiseSyncWorker
-import com.example.readwisecar.tts.KokoroModelManager
-import com.example.readwisecar.tts.SherpaKokoroSynthesizer
-import com.example.readwisecar.tts.VoiceConfig
+import androidx.work.WorkInfo
+import io.github.mhaw.readwisecar.ReadwiseCarApp
+import io.github.mhaw.readwisecar.data.ArticleEntity
+import io.github.mhaw.readwisecar.data.ReadwiseSyncWorker
+import io.github.mhaw.readwisecar.tts.KokoroModelManager
+import io.github.mhaw.readwisecar.tts.SherpaKokoroSynthesizer
+import io.github.mhaw.readwisecar.tts.VoiceConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val app = application as ReadwiseCarApp
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    CompanionScreen(app)
+                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                    CompanionScreen(
+                        app = app,
+                        modifier = Modifier.padding(innerPadding)
+                    )
                 }
             }
         }
@@ -95,8 +105,34 @@ private fun formatLastSynced(epochMs: Long): String {
     }
 }
 
+private fun formatReadyMeta(doc: ArticleEntity): String {
+    val folder = when (doc.location) {
+        "shortlist" -> "Shortlist"
+        "later" -> "Later"
+        "new" -> "Inbox"
+        "feed" -> "Feed"
+        else -> "Readwise"
+    }
+    val source = doc.siteName.trim()
+    val author = doc.author.trim()
+    val byline = when {
+        source.isNotBlank() && author.isNotBlank() && !source.equals(author, ignoreCase = true) ->
+            "$source · $author"
+        source.isNotBlank() -> source
+        author.isNotBlank() -> author
+        else -> ""
+    }
+    val mins = (doc.wordCount / 200).coerceAtLeast(1)
+    val pct = (doc.readingProgress * 100).toInt()
+    val parts = mutableListOf(folder)
+    if (byline.isNotBlank()) parts += byline
+    parts += "${mins}m"
+    if (pct in 1..99) parts += "$pct%"
+    return parts.joinToString(" · ")
+}
+
 @Composable
-private fun CompanionScreen(app: ReadwiseCarApp) {
+private fun CompanionScreen(app: ReadwiseCarApp, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
@@ -125,10 +161,17 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
     var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     var status by remember { mutableStateOf("Ready to sync") }
-    var isSyncing by remember { mutableStateOf(false) }
+    val manualWorkInfos by remember(context) {
+        ReadwiseSyncWorker.observeManualSync(context)
+    }.collectAsState(initial = emptyList())
+    val manualWork = manualWorkInfos.firstOrNull()
+    val isSyncing = manualWork != null && !manualWork.state.isFinished
+    var trackedSyncId by remember { mutableStateOf<UUID?>(null) }
 
     val totalCount by app.repository.observeCounts().collectAsState(initial = 0)
     val cachedCount by app.repository.observeCachedHtmlCount().collectAsState(initial = 0)
+    val readyArticles by app.repository.observeReadyQueue().collectAsState(initial = emptyList())
+    var showAllReady by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         var ttsInstance: TextToSpeech? = null
@@ -179,6 +222,36 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
     LaunchedEffect(dlState.error) {
         dlState.error?.let { errMsg ->
             status = "Model download failed: $errMsg"
+        }
+    }
+
+    LaunchedEffect(manualWork?.id, manualWork?.state, manualWork?.progress) {
+        val info = manualWork ?: return@LaunchedEffect
+        if (!info.state.isFinished) {
+            trackedSyncId = info.id
+        }
+        if (trackedSyncId != info.id) return@LaunchedEffect
+
+        when (info.state) {
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
+                status = "Sync queued..."
+            }
+            WorkInfo.State.RUNNING -> {
+                status = info.progress.getString(ReadwiseSyncWorker.KEY_STATUS) ?: "Syncing..."
+            }
+            WorkInfo.State.SUCCEEDED -> {
+                lastSyncedAtMs = app.tokenStore.lastSyncedAtMs
+                status = info.outputData.getString(ReadwiseSyncWorker.KEY_STATUS)
+                    ?: "Sync complete."
+            }
+            WorkInfo.State.FAILED -> {
+                val err = info.outputData.getString(ReadwiseSyncWorker.KEY_ERROR)
+                    ?: "Sync failed."
+                status = "Error: $err"
+            }
+            WorkInfo.State.CANCELLED -> {
+                status = "Sync cancelled."
+            }
         }
     }
 
@@ -239,7 +312,7 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(24.dp),
@@ -273,16 +346,8 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
                 onClick = {
                     app.tokenStore.apiToken = token
                     ReadwiseSyncWorker.syncSchedule(context, autoSyncEnabled)
-                    isSyncing = true
-                    scope.launch {
-                        val res = app.repository.syncFromReadwise { msg -> status = msg }
-                        res.onSuccess {
-                            lastSyncedAtMs = app.tokenStore.lastSyncedAtMs
-                        }.onFailure {
-                            status = "Error: ${it.message}"
-                        }
-                        isSyncing = false
-                    }
+                    trackedSyncId = ReadwiseSyncWorker.enqueueNow(context)
+                    status = "Sync queued..."
                 }
             ) {
                 Text(if (isSyncing) "Syncing..." else "Sync Now")
@@ -295,6 +360,66 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
             style = MaterialTheme.typography.bodySmall
         )
         Text("Status: $status", style = MaterialTheme.typography.bodyMedium)
+
+        HorizontalDivider()
+
+        // Ready for Listening Queue (mirrors Android Auto's Ready tab)
+        Text(
+            "Ready for Listening (${readyArticles.size})",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+            "Offline-cached articles queued for instant car playback (Shortlist -> Later -> Inbox -> Feed).",
+            style = MaterialTheme.typography.bodySmall
+        )
+        if (readyArticles.isEmpty()) {
+            Text(
+                "No articles cached offline yet. Tap Sync Now on Wi-Fi to load your drive queue.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        } else {
+            val visibleQueue = if (showAllReady) readyArticles else readyArticles.take(5)
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    visibleQueue.forEachIndexed { idx, doc ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${idx + 1}. ${doc.title}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatReadyMeta(doc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (idx < visibleQueue.lastIndex) {
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+            if (readyArticles.size > 5) {
+                OutlinedButton(
+                    onClick = { showAllReady = !showAllReady }
+                ) {
+                    Text(
+                        if (showAllReady) {
+                            "Show fewer"
+                        } else {
+                            "Show all ${readyArticles.size} ready articles"
+                        }
+                    )
+                }
+            }
+        }
 
         HorizontalDivider()
 
@@ -641,7 +766,7 @@ private fun CompanionScreen(app: ReadwiseCarApp) {
         HorizontalDivider()
 
         Text(
-            "Voice & car controls: Say \"Hey Google, play Shortlist on Readwise Car\" or name a publication/author. Rewind 15s and Forward 30s cross sections seamlessly, and Speed / Archive / Next Article stay right on your head unit.",
+            "Voice & car controls: Open the Ready tab on Android Auto for your offline queue, or say \"Hey Google, play my queue on Readwise Car\" / \"play Shortlist on Readwise Car\". Rewind 15s and Forward 30s cross sections seamlessly.",
             style = MaterialTheme.typography.bodySmall
         )
     }
